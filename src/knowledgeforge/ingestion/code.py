@@ -271,6 +271,10 @@ class CodeParser:
 
         chunk_index = 0
         for node in root.children:
+            if node.type in {"export_statement", "decorated_definition"}:
+                declaration = node.child_by_field_name("declaration") or node.child_by_field_name("definition")
+                if declaration is not None and declaration.type in {"class_declaration", "class_definition"}:
+                    node = declaration
             node_type = node.type
 
             if node_type in [
@@ -279,7 +283,16 @@ class CodeParser:
                 "function_item",
                 "method_declaration",
             ]:
-                symbol_name = self._get_node_name(node, source_bytes)
+                receiver = node.child_by_field_name("receiver") if node_type == "method_declaration" else None
+                context = ""
+                if receiver is not None:
+                    symbol_name = self._field_text(node, "name", source_bytes)
+                    receiver_type = self._field_text(receiver.named_children[0], "type", source_bytes) if receiver.named_children else ""
+                    if receiver_type and symbol_name:
+                        context = f"// Receiver: {receiver_type}\n"
+                        symbol_name = f"{receiver_type.lstrip('*')}.{symbol_name}"
+                else:
+                    symbol_name = self._get_node_name(node, source_bytes)
                 if not symbol_name:
                     continue
 
@@ -292,6 +305,7 @@ class CodeParser:
                     node_text,
                     node.start_point[0] + 1,
                     node.end_point[0] + 1,
+                    prefix=context,
                 )
 
                 for part_idx, part in enumerate(symbol_chunks, start=1):
@@ -307,7 +321,7 @@ class CodeParser:
                             file_path=source_file,
                             content_hash=file_hash,
                             chunk_index=chunk_index,
-                            chunk_type="function",
+                            chunk_type="method" if receiver is not None else "function",
                             project_name=project_name,
                             language=language,
                             symbol_name=part_name,
@@ -326,7 +340,8 @@ class CodeParser:
                 "struct_item",
                 "impl_item",
             ]:
-                class_name = self._get_node_name(node, source_bytes)
+                name_field = "type" if node_type == "impl_item" else "name"
+                class_name = self._field_text(node, name_field, source_bytes) or self._get_node_name(node, source_bytes)
                 if not class_name:
                     continue
 
@@ -369,33 +384,27 @@ class CodeParser:
                     )
                     chunk_index += 1
 
-                for child in node.children:
-                    if child.type not in [
-                        "function_definition",
-                        "method_definition",
-                        "function_item",
-                    ]:
-                        continue
-
-                    method_name = self._get_node_name(child, source_bytes)
+                for owner, child, declaration in self._class_methods(node, class_name, source_bytes):
+                    method_name = self._field_text(child, "name", source_bytes)
                     if not method_name:
                         continue
-
-                    method_text = source_bytes[
-                        child.start_byte : child.end_byte
-                    ].decode(errors="replace")
+                    method_text = source_bytes[declaration.start_byte:declaration.end_byte].decode(errors="replace")
+                    header = f"class {owner}:\n" if language == "python" else (
+                        f"impl {owner}\n" if language == "rust" else f"class {owner}\n"
+                    )
                     method_docstring = self._extract_docstring(method_text, language)
                     method_chunks = self._split_atomic_chunk(
                         method_text,
-                        child.start_point[0] + 1,
-                        child.end_point[0] + 1,
+                        declaration.start_point[0] + 1,
+                        declaration.end_point[0] + 1,
+                        prefix=header,
                     )
 
                     for part_idx, part in enumerate(method_chunks, start=1):
                         method_symbol = (
-                            f"{class_name}.{method_name}"
+                            f"{owner}.{method_name}"
                             if len(method_chunks) == 1
-                            else f"{class_name}.{method_name}::part{part_idx}"
+                            else f"{owner}.{method_name}::part{part_idx}"
                         )
                         chunks.append(
                             Chunk(
@@ -444,6 +453,26 @@ class CodeParser:
             chunk_index += 1
 
         return chunks
+
+    @staticmethod
+    def _field_text(node, field: str, source_bytes: bytes) -> str:
+        value = node.child_by_field_name(field)
+        return source_bytes[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
+
+    def _class_methods(self, node, owner: str, source_bytes: bytes):
+        body = node.child_by_field_name("body")
+        for declaration in (body if body is not None else node).named_children:
+            child = declaration
+            if declaration.type == "decorated_definition":
+                child = declaration.child_by_field_name("definition")
+                if child is None:
+                    continue
+            if child.type in {"function_definition", "method_definition", "function_item"}:
+                yield owner, child, declaration
+            elif child.type == "class_definition":
+                name = self._field_text(child, "name", source_bytes)
+                if name:
+                    yield from self._class_methods(child, f"{owner}.{name}", source_bytes)
 
     def _parse_heuristic(
         self, file_path: str, content: str, project_name: str, file_hash: str
@@ -532,7 +561,7 @@ class CodeParser:
         return chunks
 
     def _split_atomic_chunk(
-        self, text: str, start_line: int, end_line: int
+        self, text: str, start_line: int, end_line: int, *, prefix: str = ""
     ) -> list[dict]:
         """Split oversized structural chunks using 400/80 token windows.
 
@@ -541,26 +570,27 @@ class CodeParser:
         if not text.strip():
             return []
 
-        token_count = count_tokens(text)
+        token_count = count_tokens(prefix + text)
         if token_count <= CODE_CHUNK_SIZE:
             return [
                 {
-                    "content": text,
+                    "content": prefix + text,
                     "start_line": int(start_line),
                     "end_line": int(end_line),
                 }
             ]
 
+        limit = max(1, CODE_CHUNK_SIZE - count_tokens(prefix)) if prefix else CODE_CHUNK_SIZE
         split_chunks = split_by_tokens_with_lines(
             text=text,
-            max_size=CODE_CHUNK_SIZE,
-            overlap=CODE_CHUNK_OVERLAP,
+            max_size=limit,
+            overlap=min(CODE_CHUNK_OVERLAP, limit - 1),
             start_line=start_line,
         )
         if not split_chunks:
             return [
                 {
-                    "content": text,
+                    "content": prefix + text,
                     "start_line": int(start_line),
                     "end_line": int(end_line),
                 }
@@ -568,7 +598,7 @@ class CodeParser:
 
         return [
             {
-                "content": c.text,
+                "content": prefix + c.text,
                 "start_line": int(c.start_line),
                 "end_line": int(c.end_line),
             }

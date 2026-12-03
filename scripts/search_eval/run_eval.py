@@ -98,7 +98,7 @@ def percentile90(values):
     return sorted(values)[min(len(values) - 1, int(len(values) * 0.9))]
 
 
-def evaluate(engine, queries, cache, pools, excluded):
+def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False):
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
@@ -174,7 +174,12 @@ def evaluate(engine, queries, cache, pools, excluded):
             (result_key(result, retrieved, identity), result)
             for result in response.results
         ]
-        if any(key in excluded or not eligible(result.metadata) for key, result in results):
+        if any(
+            key in excluded or (
+                not (rebuilt_code and key[0] == cfg.code_collection) and not eligible(result.metadata)
+            )
+            for key, result in results
+        ):
             raise AssertionError(f"Query {index} returned a post-cutoff result")
         targets = next((targets for trigger, targets in TOPICS if trigger in query.lower()), None)
         top6 = {key for key, _ in results[:6]}
@@ -290,6 +295,8 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pools", action="store_true")
+    parser.add_argument("--rebuilt-code", action="store_true",
+                        help="Allow newly indexed code while enforcing the frozen note cutoff")
     parser.add_argument("--unjudged", type=Path)
     args = parser.parse_args()
     try:
@@ -324,10 +331,12 @@ def main():
     excluded = {(collection, key)
                 for collection, keys in json.loads((path / PRUNED).read_text()).items()
                 for key in keys}
-    rows = evaluate(engine, queries, model_cache, args.pools, excluded)
+    rows = evaluate(engine, queries, model_cache, args.pools, excluded, rebuilt_code=args.rebuilt_code)
     metrics = summarize(rows, gold) if not args.pools else {}
     metrics["excluded_corpus_notes"] = len(excluded)
     metrics["cutoff"] = CUTOFF
+    if args.rebuilt_code:
+        metrics["rebuilt_code"] = True
     args.cache.write_text(json.dumps(cache))
     if args.unjudged:
         unjudged = []
