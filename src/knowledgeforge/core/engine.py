@@ -47,6 +47,7 @@ from knowledgeforge.ingestion.fingerprint import content_fingerprint
 from knowledgeforge.ingestion.enrichment import MetadataEnricher
 
 logger = logging.getLogger(__name__)
+VECTOR_UNAVAILABLE_NOTE = "Vector search was unavailable for this request. Results use keyword search only."
 
 # Synonym expansion for search enrichment
 SYNONYMS = {
@@ -476,12 +477,41 @@ class KnowledgeForgeEngine:
     def _search_embedding(self, query, event):
         started = time.perf_counter()
         try:
-            return self.embedder.embed_query(query)
-        except Exception as exc:
-            event["errors_json"].append({"leg": "embedding", "type": type(exc).__name__})
-            raise
+            for attempt in range(2):
+                try:
+                    return self.embedder.embed_query(query)
+                except Exception as exc:
+                    error = {"leg": "embedding", "type": type(exc).__name__}
+                    event["errors_json"].append(error)
+                    transient = isinstance(exc, httpx.TransportError) or (
+                        isinstance(exc, httpx.HTTPStatusError) and 500 <= exc.response.status_code < 600
+                    )
+                    if not attempt and transient:
+                        error["retry"] = True
+                        time.sleep(0.1)
+                    else:
+                        error["fallback"] = "keyword_only"
+                        logger.warning("Query embedding unavailable (%s)", type(exc).__name__)
+                        return None
         finally:
             event["embed_ms"] = (time.perf_counter() - started) * 1000
+
+    def _ranking_parameters(self, query: str, event: dict, collections: list[str]) -> RankingParameters:
+        cfg = self.config
+        try:
+            weights, query_idf = self.keyword_index.informative_term_weights(
+                terms(query), cfg.search_rescue_max_df_fraction,
+            )
+        except Exception as exc:
+            event["errors_json"].append({"leg": "keyword", "collections": collections,
+                                         "type": type(exc).__name__})
+            logger.warning("Keyword evidence lookup failed: %s", exc)
+            weights, query_idf = {}, 0.0
+        return RankingParameters(
+            query=query, k=cfg.search_rrf_k, vector_weight=cfg.search_vector_weight,
+            keyword_weight=cfg.search_keyword_weight, min_cosine=cfg.search_min_cosine,
+            informative_weights=weights, query_idf=query_idf, min_idf_share=cfg.search_rescue_min_idf_share,
+        )
 
     def _logged_result(self, rank, result, detail):
         metadata = result.metadata or {}
@@ -557,6 +587,9 @@ class KnowledgeForgeEngine:
             candidate_count = max(cfg.search_vector_candidates, max_results * cfg.search_candidates_per_result)
             vector_collections = [name for name in collections if not self._collection_is_keyword_only(name)]
             query_embedding = self._search_embedding(query, event) if vector_collections else None
+            vector_unavailable = bool(vector_collections) and query_embedding is None
+            if vector_unavailable:
+                vector_collections = []
             keyword_filters = {
                 name: self._build_keyword_filter(name, project, tags, language, category, confirmed_only)
                 for name in collections
@@ -620,18 +653,7 @@ class KnowledgeForgeEngine:
             event["n_candidates"] = len({
                 (hit["collection"], hit["chunk_id"]) for hit in vector_hits + keyword_hits
             })
-            try:
-                weights, query_idf = self.keyword_index.informative_term_weights(terms(query), cfg.search_rescue_max_df_fraction)
-            except Exception as exc:
-                event["errors_json"].append({"leg": "keyword", "collections": collections,
-                                             "type": type(exc).__name__})
-                logger.warning("Keyword evidence lookup failed: %s", exc)
-                weights, query_idf = {}, 0.0
-            parameters = RankingParameters(
-                query=query, k=cfg.search_rrf_k, vector_weight=cfg.search_vector_weight,
-                keyword_weight=cfg.search_keyword_weight, min_cosine=cfg.search_min_cosine,
-                informative_weights=weights, query_idf=query_idf, min_idf_share=cfg.search_rescue_min_idf_share,
-            )
+            parameters = self._ranking_parameters(query, event, collections)
             ranked = fuse(vector_hits, keyword_hits, parameters)
             eligible = self._collapse_search_hits(ranked, min_score_threshold)
             hits = eligible[:max_results]
@@ -654,7 +676,10 @@ class KnowledgeForgeEngine:
             return SearchResponse(
                 query=query, results=results, total_results=len(eligible),
                 search_time_ms=round(search_time, 2),
-                confidence=self._search_confidence(results, weights, query_idf),
+                confidence="low" if vector_unavailable else self._search_confidence(
+                    results, parameters.informative_weights, parameters.query_idf,
+                ),
+                note=VECTOR_UNAVAILABLE_NOTE if vector_unavailable else "",
             )
 
     def _rankable_hits(self, hits: list[dict]) -> list[dict]:
@@ -893,8 +918,8 @@ class KnowledgeForgeEngine:
             tool=tool,
         )
 
-        note = ""
-        if not response.results:
+        note = response.note
+        if not response.results and not note:
             note = "No matching results were found."
             if project:
                 note = self._empty_project_note(project, note)
@@ -3381,6 +3406,11 @@ class KnowledgeForgeEngine:
 
             event["collections"] = [collection]
             query_embedding = self._search_embedding(query, event)
+            if query_embedding is None:
+                return self._search_conversations_keywords(
+                    query, project, source_agent, after, before, n_results, min_score, event, start_time,
+                )
+
 
             # Build where filter
             filters = []
@@ -3445,6 +3475,40 @@ class KnowledgeForgeEngine:
                 total_results=len(all_results),
                 search_time_ms=round(search_time, 2),
             )
+
+    def _search_conversations_keywords(
+        self, query, project, source_agent, after, before, n_results, min_score, event, start_time,
+    ) -> SearchResponse:
+        collection = self.config.conversations_collection
+        filters = {"source_agent": source_agent, "after": after, "before": before}
+        try:
+            raw = self.keyword_index.search_global(
+                query, {collection: filters}, max(n_results, self.config.search_keyword_candidates),
+                project=project,
+            )
+        except Exception as exc:
+            event["errors_json"].append({"leg": "keyword", "collection": collection,
+                                         "type": type(exc).__name__})
+            logger.warning("Conversation keyword search failed: %s", exc)
+            raw = []
+        event["n_candidates"] = len(raw)
+        parameters = self._ranking_parameters(query, event, [collection])
+        hits = self._collapse_search_hits(fuse([], self._rankable_hits(raw), parameters), min_score)[:n_results]
+        results = [
+            SearchResult(content=hit["content"], score=round(hit["score"], 4),
+                         metadata=hit["metadata"], collection=collection, chunk_id=hit["chunk_id"],
+                         matched_terms=hit["matched_terms"])
+            for hit in hits
+        ]
+        event["n_returned"] = len(results)
+        event["results_json"] = [
+            self._logged_result(rank, result, detail)
+            for rank, (result, detail) in enumerate(zip(results, hits), 1)
+        ]
+        return SearchResponse(
+            query=query, results=results, total_results=len(results),
+            search_time_ms=round((time.time() - start_time) * 1000, 2), note=VECTOR_UNAVAILABLE_NOTE,
+        )
 
     def get_conversation(self, session_id: str, start_line: int = None, end_line: int = None) -> str:
         """Read a raw conversation from JSONL archive, formatted as markdown.

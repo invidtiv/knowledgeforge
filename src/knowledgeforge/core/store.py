@@ -162,9 +162,11 @@ class VectorStore:
         for record_id in sorted(self.collection_ids(collection)):
             try:
                 sample = col.get(ids=[record_id], include=["embeddings"])["embeddings"]
-            except Exception:
+            except Exception as exc:
                 # A metadata row can outlive its vector. Try a healthy sample so
                 # we can still identify all failing project filters below.
+                if "Error finding id" not in str(exc):
+                    raise
                 continue
             if sample is not None and len(sample):
                 embedding = [float(value) for value in sample[0]]

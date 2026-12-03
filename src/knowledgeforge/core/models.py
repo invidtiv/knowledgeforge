@@ -137,6 +137,7 @@ class SearchResponse(BaseModel):
     total_results: int
     search_time_ms: float
     confidence: str = "low"
+    note: str = ""
 
 
 class SearchSnippet(BaseModel):

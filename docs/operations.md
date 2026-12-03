@@ -399,3 +399,10 @@ create a Chroma metadata-only row. Partial persistence inside Chroma
 cannot be ruled out. The affected May import dates do not prove the
 mechanism. The on-demand inventory and periodic project-filter
 self-tests detect the problem if it recurs.
+
+Search retries a query embedding once for a transport error or a
+provider HTTP 5xx. If an embedding is unavailable, the response uses
+the existing keyword ranking and relevance floor, reports low
+confidence, and explains that vector search was unavailable. The
+original error remains in the query log. `knowledgeforge queries stats`
+reports `keyword_only_responses` for these degraded responses.

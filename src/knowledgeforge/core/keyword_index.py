@@ -259,6 +259,15 @@ class KeywordIndex:
                 if filters.get(field):
                     predicates.append(f"{field} = ?")
                     scope_args.append(filters[field])
+            for field, column, operator in (
+                ("source_agent", "source_agent", "="),
+                ("after", "timestamp", ">="),
+                ("before", "timestamp", "<="),
+            ):
+                if filters.get(field):
+                    value = f"CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.{column}') END"
+                    predicates.append(f"({value}) {operator} ?")
+                    scope_args.append(filters[field])
             if filters.get("confirmed") is True:
                 predicates.append("confirmed = '1'")
             if filters.get("tags"):

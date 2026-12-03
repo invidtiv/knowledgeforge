@@ -213,9 +213,11 @@ def search_semantic_memory(
     )
 
     if not response.results:
-        return "No semantic memory results found."
+        return response.note or "No semantic memory results found."
 
     lines = [f"Found {response.total_results} semantic results ({response.search_time_ms}ms):\n"]
+    if response.note:
+        lines.insert(0, response.note)
     for i, r in enumerate(response.results, 1):
         meta = r.metadata or {}
         lines.append(f"--- Result {i} (score: {r.score}) ---")
@@ -332,9 +334,11 @@ def search_memory_cards(
         surface=_surface,
     )
     if not response.results:
-        return "No structured memory card results found."
+        return response.note or "No structured memory card results found."
 
     lines = [f"Found {response.total_results} memory results ({response.search_time_ms}ms):\n"]
+    if response.note:
+        lines.insert(0, response.note)
     for i, result in enumerate(response.results, 1):
         meta = result.metadata or {}
         lines.append(f"--- Result {i} (score: {result.score}) ---")
@@ -661,9 +665,11 @@ def search_conversations(
     )
 
     if not response.results:
-        return "No matching conversations found."
+        return response.note or "No matching conversations found."
 
     lines = [f"Found {response.total_results} results ({response.search_time_ms}ms):\n"]
+    if response.note:
+        lines.insert(0, response.note)
     for i, r in enumerate(response.results, 1):
         meta = r.metadata
         session = meta.get("session_id", "?")[:12]

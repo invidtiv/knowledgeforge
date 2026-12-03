@@ -168,3 +168,93 @@ def test_filtered_vector_failure_retries_without_project_and_logs_fallback(engin
         {"collection": "facts", "leg": "vector", "type": "RuntimeError", "fallback": "unfiltered"},
     ]
     assert engine.query_log.stats(7)["vector_fallbacks_by_collection"] == {"facts": 1}
+
+
+@pytest.mark.parametrize("failure", ["transport", "server"])
+def test_query_embedding_retries_once_then_keeps_vector_results(engine, monkeypatch, failure):
+    import httpx
+
+    engine.config.keyword_only_collections = []
+    calls = []
+    request = httpx.Request("POST", "https://example.invalid/embeddings")
+    response = httpx.Response(503, request=request)
+    transient = (httpx.RemoteProtocolError("disconnected") if failure == "transport"
+                 else httpx.HTTPStatusError("unavailable", request=request, response=response))
+
+    def embed(query):
+        calls.append(query)
+        if len(calls) == 1:
+            raise transient
+        return [1.0, 0.0]
+
+    monkeypatch.setattr(engine.embedder, "embed_query", embed)
+    monkeypatch.setattr(engine.store, "query", lambda **kw: {
+        "ids": [["fact-1"]],
+        "documents": [["query telemetry example"]],
+        "metadatas": [[{"project": "test", "trust_level": "T1"}]],
+        "distances": [[0.1]],
+    })
+    result = engine.search_knowledge("telemetry", collections=["facts"])
+    assert calls == ["telemetry", "telemetry"]
+    assert result.results[0].similarity == 0.9 and not result.note
+    event, = engine.query_log.events()
+    assert event["errors_json"] == [{"leg": "embedding", "type": type(transient).__name__, "retry": True}]
+    assert engine.query_log.stats(7)["keyword_only_responses"] == 0
+
+
+def test_query_embedding_failure_returns_keyword_envelope_at_low_confidence(engine, monkeypatch):
+    import httpx
+
+    engine.config.keyword_only_collections = []
+    calls = []
+
+    def embed(query):
+        calls.append(query)
+        raise httpx.RemoteProtocolError("disconnected")
+
+    def unexpected_vector(**kwargs):
+        pytest.fail("No vector request may run after embedding failure")
+
+    monkeypatch.setattr(engine.embedder, "embed_query", embed)
+    monkeypatch.setattr(engine.store, "query", unexpected_vector)
+    monkeypatch.setattr(rest_api, "_engine", engine)
+
+    with TestClient(rest_api.app, client=("127.0.0.1", 12345)) as client:
+        response = client.post("/api/v1/search_knowledge/envelope", json={
+            "query": "telemetry", "collections": ["facts"],
+        })
+        response.raise_for_status()
+        result = response.json()
+    assert result["confidence"] == "low"
+    assert "Vector search was unavailable" in result["note"]
+    assert len(result["results"]) == 1 and result["results"][0]["similarity"] is None
+    assert calls == ["telemetry", "telemetry"]
+    event, = engine.query_log.events()
+    assert event["errors_json"][-1] == {
+        "leg": "embedding", "type": "RemoteProtocolError", "fallback": "keyword_only",
+    }
+    assert engine.query_log.stats(7)["keyword_only_responses"] == 1
+
+
+def test_conversation_keyword_fallback_respects_filters(engine, monkeypatch):
+    import httpx
+
+    def embed(query):
+        raise httpx.ConnectError("disconnected")
+
+    monkeypatch.setattr(engine.embedder, "embed_query", embed)
+    engine.keyword_index.upsert_chunks(
+        "conversations", ["outside", "inside", "wrong-agent"],
+        ["needle before", "needle inside", "needle agent"],
+        [
+            {"project": "test", "timestamp": "2026-01-01", "source_agent": "codex"},
+            {"project": "test", "timestamp": "2026-02-01", "source_agent": "codex"},
+            {"project": "test", "timestamp": "2026-02-01", "source_agent": "claude"},
+        ],
+    )
+    result = engine.search_conversations("needle inside", project="test", source_agent="codex",
+                                         after="2026-01-15", before="2026-03-01")
+    assert result.confidence == "low"
+    assert "Vector search was unavailable" in result.note
+    assert [row.chunk_id for row in result.results] == ["inside"]
+    assert engine.query_log.stats(7)["keyword_only_responses"] == 1

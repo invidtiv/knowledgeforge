@@ -288,6 +288,7 @@ To do
 
 5f. Health
 - [x] `/api/v1/health` reports cached parity and vector self-tests by collection, including every stored project filter. It also reports the last successful ingest and the last hour of search errors.
+- [x] Retry query embeddings once on transport errors and HTTP 5xx. Return a low-confidence keyword-only search with a note when vector search is unavailable, and count those responses in query statistics.
 - [x] Prepare the watchdog post-check and the server-health check. Log degradation on state changes and at most hourly thereafter. Start an inactive API without restarting a running degraded API. There is no operational Telegram channel.
 - [ ] Deploy the watchdog post-check and external server-health change after GO. Demonstrate one degraded journal line and one external fail line on scratch, then recovery.
 

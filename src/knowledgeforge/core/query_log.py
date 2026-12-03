@@ -175,6 +175,11 @@ class QueryLog:
             "searches": len(events),
             "zero_result_rate": rate(sum(event["n_returned"] == 0 for event in events)),
             "errors_by_collection": dict(errors),
+            "keyword_only_responses": sum(
+                any(error.get("leg") == "embedding" and error.get("fallback") == "keyword_only"
+                    for error in event["errors_json"])
+                for event in events
+            ),
             "vector_fallbacks_by_collection": dict(Counter(
                 error["collection"] for event in events for error in event["errors_json"]
                 if error.get("leg") == "vector" and error.get("fallback") == "unfiltered"

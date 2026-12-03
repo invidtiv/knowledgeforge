@@ -124,6 +124,8 @@ class Embedder:
             json={"model": self.model_name, "input": texts},
             timeout=60,
         )
+        if response.status_code >= 500:
+            response.raise_for_status()
         if response.status_code >= 400:
             raise RuntimeError(f"OpenAI embeddings failed: {response.status_code} {response.text}")
 
@@ -147,6 +149,8 @@ class Embedder:
             json={"model": self.model_name, "input": texts},
             timeout=60,
         )
+        if response.status_code >= 500:
+            response.raise_for_status()
         if response.status_code >= 400:
             raise RuntimeError(f"OpenRouter embeddings failed: {response.status_code} {response.text}")
 
