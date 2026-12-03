@@ -1130,3 +1130,67 @@ because the log redacts some workspace strings. Exclude preflight
 rows 1089–1590 and deployment probes 1591–1824 from the real-agent
 watch. The journals for the new service window were clean. Backup
 and verification details are in the private `m4b-live-deploy.log`.
+
+## M5c–g — watcher, warm health and embedding resilience
+
+On the frozen corpus, reset, reconcile, normalize, cached vector
+repair and the approved alias migration produced the M4b reference.
+All 78 ranked lists matched M4b, including all 70 original queries.
+All 20 no-answer probes remained empty and low confidence. The
+39-file snapshot verified after the replay.
+
+| Measure | M4b | M5c–g |
+|---|---:|---:|
+| On-topic share returned / fixed top five | 0.812 / 0.781 | 0.812 / 0.781 |
+| Identifier recall@6 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6, recall@3, recall@6 | 0.960 / 0.867 / 0.967 | 0.960 / 0.867 / 0.967 |
+| Graded nDCG@6 | 0.888879 | 0.888879 |
+| Trimmed / returned slots (original 70) | 6 / 400 | 6 / 400 |
+| Search seconds p50/p90 (original 70) | 0.353 / 0.637 | 0.338 / 0.647 |
+
+On the repaired and aliased corpus, restarting a scratch API without
+warm-up gave a first search of 2.196 s (2.153 s engine time). With
+warm-up it fell to 1.421 s (0.943 s engine time). Readiness moved from
+2.346 s to 18.352 s because startup runs the vector checks. Both
+cases used the same cached query embedding. The earlier live cold
+search took 14.4 s. The latest cached health latency while 12
+searches ran was 66 ms median and 615 ms maximum. The earlier parity
+request path reached 1,957 ms on the same concurrency pattern.
+Post-deploy first-search latency remains to be measured on live.
+
+On a separate fresh, cutoff-pruned unrepaired corpus, health reported
+the exact ten broken memory-card filters and no other failing
+collections. On a temporary API with a missing facts keyword row,
+health reported degraded, the watchdog logged one degraded line
+across three checks, and the external checker reported a facts
+parity failure. Restoring the keyword row returned health and the
+external check to OK, and the watchdog logged one recovery line.
+
+The 24-hour live watcher baseline had 331 dashboard ingests among 408
+indexed-file journal lines (81.1%). The path-rule test confirms
+`bsbuilds/app.py` is eligible, and `.cache/x.json` and
+`node_modules/x.js` are ignored. The 24-hour post-deploy check is
+pending.
+
+Embedding fault tests cover a recovered transport error, a recovered
+HTTP 503, and a repeated failure returning a low-confidence keyword
+envelope with a note. Conversation search preserves its source and
+date filters when using the keyword path. Query stats count each
+keyword-only response once. The full suite passed 131 tests with four
+existing TestClient warnings. A final targeted run passed 20 tests.
+
+For replay, use the standard guarded reset, reconcile and normalize
+commands, run `m4b-repair-trial.py apply` with the validated cached
+vectors, and apply aliases with the private `m4b-corpus.yaml`.
+Run `run_eval.py` and `floor_eval.py` with `emb-cache-hotfix.json`.
+Then run `m5f-health-latency.py` and `m5f-scratch-watchdog.py` from the
+audit directory with the worktree on `PYTHONPATH`. Evidence files
+include `m5cg-ranked.json`, `m5cg-health-latency.stdout`,
+`m5f-degraded-detector.json` and `m5f-scratch-watchdog.log`.
+
+The external `server-health/health-check.sh` patch is prepared as
+`m5f-server-health.patch` in the audit directory. Its deployment
+requires a dated copy of the original. The existing firewall check
+is unchanged because the noninteractive iptables listing required a
+password. No live changes were made.
