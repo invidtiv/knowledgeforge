@@ -140,3 +140,31 @@ def test_query_log_redacts_recognizable_credential_patterns(engine):
     row, = engine.query_log.events()
     assert row["query"] == "telemetry [REDACTED:openai_key]"
     assert row["args_json"]["tags"] == ["[REDACTED:openai_key]"]
+
+
+def test_filtered_vector_failure_retries_without_project_and_logs_fallback(engine, monkeypatch):
+    engine.config.keyword_only_collections = []
+    monkeypatch.setattr(engine.embedder, "embed_query", lambda query: [1.0, 0.0])
+    calls = []
+
+    def query(**kwargs):
+        calls.append(kwargs)
+        if kwargs["where"] != {"status": "active"}:
+            raise RuntimeError("filtered vector query failed")
+        return {
+            "ids": [["outside", "inside"]],
+            "documents": [["outside telemetry", "inside telemetry"]],
+            "metadatas": [[{"project": "other"}, {"project": "Test", "trust_level": "T1"}]],
+            "distances": [[0.05, 0.1]],
+        }
+
+    monkeypatch.setattr(engine.store, "query", query)
+    response = engine.search("telemetry", collections=["facts"], project="test", max_results=3)
+    assert [r.chunk_id for r in response.results if r.similarity is not None] == ["inside"]
+    assert calls[0]["where"] == {"$and": [{"project_norm": "test"}, {"status": "active"}]}
+    assert calls[1]["n_results"] == 100
+    event, = engine.query_log.events()
+    assert event["errors_json"] == [
+        {"collection": "facts", "leg": "vector", "type": "RuntimeError", "fallback": "unfiltered"},
+    ]
+    assert engine.query_log.stats(7)["vector_fallbacks_by_collection"] == {"facts": 1}

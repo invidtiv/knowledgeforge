@@ -160,6 +160,10 @@ class QueryLog:
             "searches": len(events),
             "zero_result_rate": rate(sum(event["n_returned"] == 0 for event in events)),
             "errors_by_collection": dict(errors),
+            "vector_fallbacks_by_collection": dict(Counter(
+                error["collection"] for event in events for error in event["errors_json"]
+                if error.get("leg") == "vector" and error.get("fallback") == "unfiltered"
+            )),
             "latency_ms_p50": percentile(latencies, 0.50),
             "latency_ms_p90": percentile(latencies, 0.90),
             "embed_ms_p50": percentile(embedding, 0.50),
