@@ -1016,3 +1016,117 @@ preflight rows 486–670 and these repair probes from the real-agent
 watch. The fallback stays available for future errors. The repaired
 baseline scratch trace found zero floor-rejected all-term candidates
 across the 77 fixture queries with at least five terms.
+
+
+### M3 repair revision 2
+
+The offline commands do not initialize the keyword index or registry.
+Both refuse to open Chroma when the configured API port is reachable.
+
+```bash
+knowledgeforge index repair-vectors --dry-run
+knowledgeforge index repair-vectors --apply
+knowledgeforge index check-vectors
+```
+
+Omitting `--apply` previews IDs, project names and stored document
+hashes. The scan narrows Chroma's missing-ID error to individual IDs
+and propagates unrelated failures. Apply obtains the configured
+embeddings before writing, upserts whole original records with their
+same IDs, and re-fetches repaired IDs. Repeat apply selects only
+remaining missing vectors. It does not open disabled or keyword-only
+collections.
+
+The current application constructs embeddings before sending each
+new record to Chroma, and the Chroma add and upsert calls supply
+document, metadata and embedding together. The memory-card path
+writes its SQLite registry row first, so an embedding failure can
+leave a registry-only card. That failure does not create a Chroma
+metadata row without a vector. Multi-batch operations have no
+cross-store transaction, and this analysis cannot rule out partial
+persistence inside Chroma. The three historical creation dates
+identify affected import batches without proving a specific internal
+failure mechanism.
+
+The planner judged the restored card on query 68 grade 0 and accepted
+the one-slot change. The repaired reference is 0.812 returned
+top-five on-topic and 0.781 fixed-slot. Review-only judgments do not
+change the denominator of the 25 gold queries.
+
+## M4b revision 2 — aliases after vector repair
+
+The corpus was reset, cutoff-pruned, reconciled, normalized, and
+repaired before the baseline replay and alias migration. The repair
+used the previously validated provider embeddings on their exact
+source fingerprint. The 39-file snapshot verified after both ranked
+and no-answer replays.
+
+The approved 65-key map moved 494 registry rows, 5,019 vectors and
+5,777 keyword rows. A second dry run found zero remaining changes.
+The registry, keyword index and enabled vector collections went from
+216 to 154 distinct spellings as predicted. Disabled document vectors
+were excluded. Searches filtered by former `agent-bridge-II` and
+`tailagent` returned the same card ordering as `TailAgent`. Stored-vector
+anchors verified that all three original spellings remained searchable
+through the former variant. Both vector inventories found zero missing,
+and the ranked replay recorded no failed legs.
+
+| Measure | Repaired reference | M4b revision 2 |
+|---|---:|---:|
+| On-topic share returned / fixed top five | 0.812 / 0.781 | 0.812 / 0.781 |
+| Identifier recall@6 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6, recall@3, recall@6 | 0.960 / 0.867 / 0.967 | 0.960 / 0.867 / 0.967 |
+| Graded nDCG@6 (unrounded) | 0.885188 | 0.884628 |
+| Trimmed / returned slots (original 70) | 6 / 400 | 6 / 400 |
+| No-answer probes empty and low | 20/20 | 20/20 |
+| Cached search time p50/p90 (s, original 70) | 0.361 / 0.734 | 0.353 / 0.637 |
+
+Of the original 70, only fixture 16 changed. For the fill-map restart
+query, two cards previously filed under aliases entered at ranks 3
+and 6. The grade-1 card at rank 3 moved to rank 4. The new rank-3
+card, `memory_mem_183592ed09067dbf9bf81cb2`, identifies the process
+host and `parker` tmux session. The fractional nDCG decrease requires
+a planner judgment of that card. Two additional ungraded probes
+gained results after their aliases merged. No ranking adjustment or
+live migration was made.
+
+Commands are the M4b sequence above with a repaired corpus as its input,
+`m4b-rev2-inventory.py` for the inventory and
+`emb-cache-hotfix.json` for the 78-query replay. The audit directory
+contains `m4b-rev2-alias-counts.md`, `m4b-rev2-ranking-diff.json`,
+and dry-run, apply, post-apply and vector-inventory results.
+
+The planner judged both newly visible fixture-16 cards grade 1. With
+those judgments applied to both frozen outputs, graded nDCG@6 is
+0.882946 before migration and 0.888879 after. Grade-2 MRR and recall
+remain identical. The alias migration was approved on that basis.
+
+### M4b deployed (2026-12-03)
+
+Live `master` fast-forwarded to `d399b3b`. Rollback tag
+`pre-search-quality-m4b` points to `09944d8`. The API reached readiness
+59 seconds after the migration window began. MCP stayed running.
+The watcher and both timers were paused and restored.
+
+The Chroma copy and SQLite backup API copies of the keyword index
+and registry are under
+`~/.local/share/knowledgeforge/backups/20261203-pre-alias-migration/`.
+The SHA-256 manifest verified and both SQLite integrity checks passed.
+Dry run and apply counted 494 registry rows, 5,019 vectors and
+5,784 keyword rows. A repeat dry run and reconcile inspection returned
+zero throughout. Vector inventory was clean both before and after.
+
+All 223 live project-filter probes (rows 1591–1813) completed without
+vector errors or fallback. All five former spellings returned the
+same ordered refs as their canonical names, with similarities.
+The project inventory showed 154 spellings and no residual approved
+alias spellings. An MCP test discovery submitted under `tailagent`
+was stored under `TailAgent`, found by its unique token, then rejected
+and absent from both stores. Health and parity remained OK.
+
+The verifier correlates numbered query probes to their collections
+because the log redacts some workspace strings. Exclude preflight
+rows 1089–1590 and deployment probes 1591–1824 from the real-agent
+watch. The journals for the new service window were clean. Backup
+and verification details are in the private `m4b-live-deploy.log`.

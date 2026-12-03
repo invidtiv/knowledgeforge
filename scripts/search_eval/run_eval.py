@@ -256,6 +256,8 @@ def summarize(rows, gold):
             expected = {key for key, grade in grades.items() if grade == 2}
             keys = [tuple(key) for key in row["keys"]]
             row["unjudged_at_3"] = [key for key in keys[:3] if key not in grades]
+            if not expected:
+                continue  # Review-only judgments do not add a gold query.
             dcg = sum((2 ** grades.get(key, 0) - 1) / log2(rank + 1)
                       for rank, key in enumerate(keys[:6], 1))
             ideal = sum((2 ** grade - 1) / log2(rank + 1)
@@ -313,7 +315,8 @@ def main():
     queries = list(enumerate(json.loads((FIXTURES / "search_eval_queries.json").read_text())))
     gold_path = FIXTURES / "search_eval_gold.json"
     gold = json.loads(gold_path.read_text()) if gold_path.exists() and not args.pools else []
-    if gold and (len(gold) != 25 or len({label["index"] for label in gold}) != 25
+    if gold and (sum(any(note["grade"] == 2 for note in label["notes"]) for label in gold) != 25
+                 or len({label["index"] for label in gold}) != len(gold)
                  or any(not label["notes"] for label in gold)):
         raise ValueError("Expected 25 distinct labelled gold queries with relevant notes")
     cache = json.loads(args.cache.read_text()) if args.cache.exists() else {}

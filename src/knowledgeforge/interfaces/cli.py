@@ -56,11 +56,20 @@ def _configure_logging() -> None:
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
-def _warn_if_api_listening(config: KnowledgeForgeConfig) -> None:
+def _api_listening(config: KnowledgeForgeConfig) -> bool:
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(config.rest_host, config.rest_host)
     try:
-        with socket.create_connection((config.rest_host, config.rest_port), timeout=0.2):
-            pass
+        with socket.create_connection((host, config.rest_port), timeout=0.2):
+            return True
+    except ConnectionRefusedError:
+        return False
     except OSError:
+        # A timeout or routing error does not establish that the API is down.
+        return True
+
+
+def _warn_if_api_listening(config: KnowledgeForgeConfig) -> None:
+    if not _api_listening(config):
         return
     typer.echo(
         f"KnowledgeForge API is listening at {config.rest_host}:{config.rest_port}. "
@@ -199,6 +208,50 @@ def index_reconcile(
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(json.dumps(report, indent=2))
+
+
+def _offline_vector_report(collection: str | None, *, apply: bool = False) -> dict:
+    from knowledgeforge.core.embedder import Embedder
+    from knowledgeforge.core.store import VectorStore
+    from knowledgeforge.maintenance.vector_repair import enabled_vector_collections, inspect_vectors
+
+    config = KnowledgeForgeConfig.load_config()
+    if _api_listening(config):
+        typer.echo("Stop the KnowledgeForge API before opening the vector store directly.", err=True)
+        raise typer.Exit(1)
+    names = enabled_vector_collections(config)
+    if collection is not None:
+        if collection not in names:
+            raise typer.BadParameter(f"Not an enabled vector collection: {collection}")
+        names = [collection]
+
+    embedder = Embedder(
+        config.embedding_model, config.embedding_device, provider=config.embedding_provider,
+        openai_api_key=config.openai_api_key, openrouter_api_key=config.openrouter_api_key,
+    ) if apply else None
+    return inspect_vectors(VectorStore(config.chroma_persist_dir), names, apply=apply,
+                           embedder=embedder, embedding_batch_size=config.embedding_batch_size)
+
+
+@index_app.command("check-vectors")
+def index_check_vectors(collection: str | None = typer.Option(None, "--collection")):
+    """Check that every persisted ID has a fetchable vector offline."""
+    report = _offline_vector_report(collection)
+    typer.echo(json.dumps(report, indent=2))
+    if any(entry["missing"] for entry in report.values()):
+        raise typer.Exit(1)
+
+
+@index_app.command("repair-vectors")
+def index_repair_vectors(
+    dry_run: bool = typer.Option(False, "--dry-run", help="List missing vectors (default)"),
+    apply: bool = typer.Option(False, "--apply", help="Re-embed and repair missing vectors"),
+    collection: str | None = typer.Option(None, "--collection"),
+):
+    """Preview or repair missing vectors from their stored documents offline."""
+    if dry_run and apply:
+        raise typer.BadParameter("Choose --dry-run or --apply")
+    typer.echo(json.dumps(_offline_vector_report(collection, apply=apply), indent=2))
 
 
 @index_app.command("normalize-projects")
