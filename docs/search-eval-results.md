@@ -1435,7 +1435,7 @@ the export step for the smaller live rollback set of about 8,052 records.
 
 The second API sweep handled 5,293 files in 662 batches over 20m 23s.
 The 250 ms pause stayed in place. During the sweep, cached-embedding
-note searches took 0.453 s median and 1.374 s maximum, and a discovery
+note searches took 0.438 s median and 1.374 s maximum, and a discovery
 create and reject round trip succeeded. The longest queue call was
 21.2 s, since its ten-second budget is checked between file operations.
 The next queue call reported idle. The full suite passed 143 tests
@@ -1490,7 +1490,7 @@ the reset.
 | Measure | M4b reference | Method-complete rebuild |
 |---|---:|---:|
 | Returned / fixed on-topic share | 0.812 / 0.781 | 0.829 / 0.829 |
-| Identifier recall@6 | 28/28 | 28/29 |
+| Identifier recall@6, all 78 queries | 29/29 | 28/29 |
 | Fact or runbook in top 3 | 0/26 | 0/26 |
 | Gold MRR@6 | 0.960 | 0.940 |
 | Gold recall@3 | 0.867 | 0.773 |
@@ -1501,8 +1501,7 @@ the reset.
 Only fixture 27 changed its best grade-2 rank. The fill-map plan
 implementation discovery `discovery_c81cac94-c76f-4715-b00f-0ef75c015341`
 moved from rank 1 to 2, displaced by the `fillmap_bx.py` module
-summary from `codebase`, project `fill-map`. The newly testable
-`stuck_reports` identifier in fixture 6 did not make the top six.
+summary from `codebase`, project `fill-map`. The `stuck_reports` identifier in fixture 6 fell out of the top six.
 The three negative queries with results were “Unity shader graph
 dissolve effect” (one code chunk), “income tax deduction home office
 rules” (one memory card), and “stripe webhook signature verification”
@@ -1521,3 +1520,19 @@ The top-slot counts cover the original 70 queries. Across all
 result ID lists. Its `m5bd2-gold-review.json` records the moved note,
 displacer and collection mix. The ranking gates failed, so live
 rollout remains held for planner judgment.
+
+## D4 result
+
+The keyword-only documents trial reused the method-complete corpus,
+including 12,450 existing document keyword rows. The runner excluded
+documents from its vector catalog and guarded vector collection access
+for the entire ranked and negative replay. The 39-file snapshot
+verified after both runs.
+
+Enabling documents changed 10 of 78 ranked lists. Gold recall@6 fell
+from 0.940 to 0.920 and nDCG@6 from 0.797957 to 0.791260. MRR and
+recall@3 stayed at 0.940 and 0.773, and 17 of 20 negatives stayed
+empty with all 20 low-confidence. Returned and fixed on-topic share
+rose from 0.829 to 0.838. The no-regression gate failed, so documents
+remain disabled. The audit directory's `m5bd2-d4-ranking-diff.json`
+contains the changed results.
