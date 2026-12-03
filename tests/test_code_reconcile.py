@@ -118,3 +118,33 @@ def test_daily_queue_rotates_projects_and_leaves_completed_sweep_idle(tmp_path):
 
     assert visits == ["p0", "p1", "p2", "p0"]
     assert read_last_chunk_ingest(config) is not None
+
+
+def test_scanner_and_watcher_share_configurable_test_exclusions(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    scripts = ["worker.py", "test_queue.py", "worker_test.py", "conftest.py", "test/probe.ts",
+               "tests/probe.py", "__tests__/probe.jsx", "dispatch.test.tsx", "dispatch.spec.js",
+               "controller_test.go", "contest/probe.py"]
+    for script in scripts:
+        path = tmp_path / script
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("x")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "--", *scripts], check=True)
+
+    config = KnowledgeForgeConfig(data_dir=str(tmp_path / "data"),
+                                  project_paths=[{"name": "fixture", "path": str(tmp_path)}])
+    engine = KnowledgeForgeEngine.__new__(KnowledgeForgeEngine)
+    engine.config = config
+    watcher = LightweightWatcher(config)
+    watcher._session.post = Mock()
+    assert set(engine._scan_project_files(str(tmp_path), "fixture")["code"]) == {
+        str(tmp_path / "worker.py"), str(tmp_path / "contest/probe.py"),
+    }
+    for script in scripts[1:-1]:
+        assert watcher._index_file(str(tmp_path / script))
+    watcher._session.post.assert_not_called()
+
+    from knowledgeforge.config import ProjectIngestOverride
+    config.project_ingest_overrides["fixture"] = ProjectIngestOverride(code_test_patterns=[])
+    assert len(engine._scan_project_files(str(tmp_path), "fixture")["code"]) == len(scripts)
+    assert not watcher._should_ignore(str(tmp_path / "test_queue.py"))

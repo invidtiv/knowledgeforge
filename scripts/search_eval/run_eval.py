@@ -98,7 +98,7 @@ def percentile90(values):
     return sorted(values)[min(len(values) - 1, int(len(values) * 0.9))]
 
 
-def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False):
+def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False, default_collections=False):
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
@@ -162,8 +162,11 @@ def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False):
         query, filter_project = item["query"], item["project"]
         start_embedding = embedding_seconds
         start = perf_counter()
-        response = engine.search(query=query, project=filter_project, collections=collections,
-                                 max_results=20 if pools else 6)
+        response = engine.search(
+            query=query, project=filter_project,
+            collections=None if default_collections else collections,
+            include_conversations=False, max_results=20 if pools else 6,
+        )
         embed_elapsed = embedding_seconds - start_embedding
         elapsed = perf_counter() - start - embed_elapsed
         retrieved = {
@@ -295,6 +298,8 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pools", action="store_true")
+    parser.add_argument("--default-collections", action="store_true",
+                        help="Use the same default selection as search_knowledge")
     parser.add_argument("--rebuilt-code", action="store_true",
                         help="Allow newly indexed code while enforcing the frozen note cutoff")
     parser.add_argument("--unjudged", type=Path)
@@ -331,7 +336,8 @@ def main():
     excluded = {(collection, key)
                 for collection, keys in json.loads((path / PRUNED).read_text()).items()
                 for key in keys}
-    rows = evaluate(engine, queries, model_cache, args.pools, excluded, rebuilt_code=args.rebuilt_code)
+    rows = evaluate(engine, queries, model_cache, args.pools, excluded,
+                    rebuilt_code=args.rebuilt_code, default_collections=args.default_collections)
     metrics = summarize(rows, gold) if not args.pools else {}
     metrics["excluded_corpus_notes"] = len(excluded)
     metrics["cutoff"] = CUTOFF

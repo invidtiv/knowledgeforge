@@ -16,7 +16,7 @@ from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler, FileModifiedEvent, FileCreatedEvent, FileDeletedEvent, FileMovedEvent
 
 from knowledgeforge.config import KnowledgeForgeConfig
-from knowledgeforge.ingestion.path_rules import is_tracked_project_file, should_ignore_project_path
+from knowledgeforge.ingestion.path_rules import is_excluded_code_test, is_tracked_project_file, should_ignore_project_path
 
 logger = logging.getLogger(__name__)
 
@@ -100,13 +100,17 @@ class LightweightWatcher:
             code_exts = {item.lower() for item in self.config.code_extensions}
             if override.skip_markdown and ext in obsidian_exts:
                 return True
-            if override.skip_code and ext in code_exts:
+            if ext in code_exts and (override.skip_code or is_excluded_code_test(
+                path_obj, project_root, self.config.get_code_test_patterns(project_name)
+            )):
                 return True
 
         return False
 
     def _index_file(self, path: str) -> bool:
         """Trigger file indexing via REST API."""
+        if self._should_ignore(path):
+            return True
         try:
             url = f"{self.api_url}/api/v1/ingest"
             project_name, root = self._project_for_path(path)

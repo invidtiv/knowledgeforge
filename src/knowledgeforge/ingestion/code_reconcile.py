@@ -64,7 +64,7 @@ def reconcile_project(
     engine, project: dict, *, max_files: int, deadline: float, work: dict | None = None,
     force: bool = False,
 ) -> dict:
-    from knowledgeforge.ingestion.path_rules import is_tracked_project_file, should_ignore_project_path
+    from knowledgeforge.ingestion.path_rules import is_excluded_code_test, is_tracked_project_file, should_ignore_project_path
 
     name, root_name = project["name"], project["path"]
     root = Path(root_name).resolve()
@@ -85,6 +85,7 @@ def reconcile_project(
 
     override = engine.config.get_project_ingest_override(name)
     ignore = [*engine.config.ignore_patterns, *override.ignore_patterns]
+    test_patterns = engine.config.get_code_test_patterns(name)
     handled = written = removed = consumed = 0
 
     try:
@@ -95,6 +96,7 @@ def reconcile_project(
             eligible = (not override.skip_code and candidate.is_relative_to(root)
                         and candidate.is_file() and candidate.resolve() == candidate
                         and not should_ignore_project_path(candidate, root, ignore)
+                        and not is_excluded_code_test(candidate, root, test_patterns)
                         and is_tracked_project_file(candidate, root))
             if not eligible and not planned_removal:
                 # A path that disappeared after planning still needs removal if it was indexed.

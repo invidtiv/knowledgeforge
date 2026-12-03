@@ -37,7 +37,7 @@ from knowledgeforge.core.models import (
     ConversationExchange, MemoryCardAnswer, MemoryCardAnswerSelection,
     MemoryCardFinding,
 )
-from knowledgeforge.ingestion.path_rules import should_ignore_project_path
+from knowledgeforge.ingestion.path_rules import is_excluded_code_test, should_ignore_project_path
 from knowledgeforge.ingestion.obsidian import ObsidianParser
 from knowledgeforge.ingestion.code import CodeParser
 from knowledgeforge.discovery.manager import DiscoveryManager
@@ -279,6 +279,7 @@ class KnowledgeForgeEngine:
             else set()
         )
         code_exts = {ext.lower() for ext in self.config.code_extensions}
+        test_patterns = self.config.get_code_test_patterns(project_name)
 
         markdown_files: list[str] = []
         code_files: list[str] = []
@@ -312,7 +313,8 @@ class KnowledgeForgeEngine:
             ext = file_path.suffix.lower()
             if not override.skip_markdown and ext in obsidian_exts:
                 markdown_files.append(str(file_path))
-            elif not override.skip_code and ext in code_exts:
+            elif (not override.skip_code and ext in code_exts
+                  and not is_excluded_code_test(file_path, root, test_patterns)):
                 code_files.append(str(file_path))
 
         return {
@@ -582,6 +584,7 @@ class KnowledgeForgeEngine:
         *,
         surface: str = "cli",
         tool: str = "search",
+        include_conversations: bool = True,
     ) -> SearchResponse:
         """Hybrid search with global rank fusion and independent evidence checks.
 
@@ -604,7 +607,8 @@ class KnowledgeForgeEngine:
                 min_score_threshold = min_score
             project = self._canonical_project_name(project)
 
-            if collections is None:
+            default_collections = collections is None
+            if default_collections:
                 collections = [
                     self.config.facts_collection,
                     self.config.runbooks_collection,
@@ -613,8 +617,9 @@ class KnowledgeForgeEngine:
                     self.config.docs_collection,
                     self.config.code_collection,
                     self.config.discoveries_collection,
-                    self.config.conversations_collection,
                 ]
+                if include_conversations:
+                    collections.append(self.config.conversations_collection)
             collections = self._filter_enabled_collections(collections)
             event["collections"] = collections
             event["project"] = project
@@ -699,7 +704,10 @@ class KnowledgeForgeEngine:
             parameters = self._ranking_parameters(query, event, collections)
             ranked = fuse(vector_hits, keyword_hits, parameters)
             eligible = self._collapse_search_hits(ranked, min_score_threshold)
-            hits = eligible[:max_results]
+            if default_collections:
+                hits = self._select_default_search_hits(eligible, max_results)
+            else:
+                hits = eligible[:max_results]
             results = [
                 SearchResult(
                     content=hit["content"], score=round(hit["score"], 4), metadata=hit["metadata"],
@@ -724,6 +732,21 @@ class KnowledgeForgeEngine:
                 ),
                 note=VECTOR_UNAVAILABLE_NOTE if vector_unavailable else "",
             )
+
+    def _select_default_search_hits(self, eligible: list[dict], limit: int) -> list[dict]:
+        code_collection = self.config.code_collection
+        note_count = sum(hit["collection"] != code_collection for hit in eligible)
+        code_slots = max(self.config.search_default_code_limit, limit - note_count)
+        selected = []
+        for hit in eligible:
+            if len(selected) >= limit:
+                break
+            if hit["collection"] == code_collection:
+                if code_slots == 0:
+                    continue
+                code_slots -= 1
+            selected.append(hit)
+        return selected
 
     def _rankable_hits(self, hits: list[dict]) -> list[dict]:
         active = []
@@ -935,18 +958,6 @@ class KnowledgeForgeEngine:
         tool: str = "search_knowledge",
     ) -> SearchKnowledgeResponse:
         """Search once and attach tool-facing evidence and context references."""
-        if collections is None:
-            collections = [
-                self.config.facts_collection,
-                self.config.runbooks_collection,
-                self.config.project_overviews_collection,
-                self.config.memory_cards_collection,
-                self.config.docs_collection,
-                self.config.code_collection,
-                self.config.discoveries_collection,
-            ]
-        collections = self._filter_enabled_collections(collections)
-
         response = self.search(
             query=query,
             project=project,
@@ -959,6 +970,7 @@ class KnowledgeForgeEngine:
             confirmed_only=confirmed_only,
             surface=surface,
             tool=tool,
+            include_conversations=False,
         )
 
         note = response.note
@@ -1759,7 +1771,9 @@ class KnowledgeForgeEngine:
                 return IngestResult(files_processed=0, files_skipped=1, chunks_created=0, duration_seconds=0)
             override = self.config.get_project_ingest_override(detected_project_name)
             ignores = [*self.config.ignore_patterns, *override.ignore_patterns]
-            if override.skip_code or self._should_ignore_project_path(resolved, project_root, ignores):
+            test_patterns = self.config.get_code_test_patterns(detected_project_name)
+            if (override.skip_code or self._should_ignore_project_path(resolved, project_root, ignores)
+                    or is_excluded_code_test(resolved, project_root, test_patterns)):
                 return IngestResult(files_processed=0, files_skipped=1, chunks_created=0, duration_seconds=0)
             try:
                 if not is_tracked_project_file(resolved, project_root):

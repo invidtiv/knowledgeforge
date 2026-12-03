@@ -48,6 +48,7 @@ class ProjectIngestOverride(BaseModel):
     """Optional ingest overrides for a configured project."""
 
     ignore_patterns: list[str] = Field(default_factory=list)
+    code_test_patterns: list[str] | None = None
     skip_markdown: bool = False
     skip_code: bool = False
 
@@ -119,6 +120,7 @@ class KnowledgeForgeConfig(BaseSettings):
     search_high_cosine: float = Field(default=0.65, ge=-1, le=1)
     search_high_term_coverage: float = Field(default=0.6, ge=0, le=1)
     search_max_chunks_per_file: int = Field(default=2, ge=1)
+    search_default_code_limit: int = Field(default=2, ge=0)
     documents_enabled: bool = True
 
     # Chunking
@@ -171,6 +173,11 @@ class KnowledgeForgeConfig(BaseSettings):
         ".py", ".js", ".ts", ".jsx", ".tsx", ".rs", ".go",
         ".c", ".cpp", ".h", ".hpp", ".sh", ".bash",
         ".yaml", ".yml", ".toml", ".json", ".sql"
+    ])
+    code_test_patterns: list[str] = Field(default_factory=lambda: [
+        "tests", "test", "__tests__", "test_*.py", "*_test.py", "conftest.py",
+        "*.test.js", "*.test.jsx", "*.test.ts", "*.test.tsx",
+        "*.spec.js", "*.spec.jsx", "*.spec.ts", "*.spec.tsx", "*_test.go",
     ])
     ignore_patterns: list[str] = Field(default_factory=lambda: [
         "node_modules", ".git", "__pycache__", ".obsidian",
@@ -258,6 +265,10 @@ class KnowledgeForgeConfig(BaseSettings):
         if override is None:
             return ProjectIngestOverride()
         return override
+
+    def get_code_test_patterns(self, project: str) -> list[str]:
+        override = self.get_project_ingest_override(project).code_test_patterns
+        return self.code_test_patterns if override is None else override
 
     @classmethod
     def load_config(cls, config_path: Optional[str] = None) -> "KnowledgeForgeConfig":

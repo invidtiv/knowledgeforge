@@ -90,6 +90,9 @@ def search_knowledge(
     project overviews, and source code from configured projects. Documents
     are currently excluded.
 
+    Default searches return at most two code results when enough notes qualify,
+    and collections="codebase" requests code only.
+
     Pass project when you know which system the question concerns. An
     unknown project returns an empty result list with nearby project names.
 

@@ -1,6 +1,7 @@
 """Shared project-relative ignore rules for scanning and watching."""
 import os
 import subprocess
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 
@@ -22,6 +23,11 @@ def should_ignore_project_path(path: Path, root: Path, patterns: list[str]) -> b
         elif normalized == path.name or normalized in components:
             return True
     return False
+
+
+def is_excluded_code_test(path: Path, root: Path, patterns: list[str]) -> bool:
+    directories = path.relative_to(root).parts[:-1]
+    return any(pattern in directories or fnmatchcase(path.name, pattern) for pattern in patterns)
 
 
 def is_tracked_project_file(path: Path, root: Path) -> bool:

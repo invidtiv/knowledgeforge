@@ -353,8 +353,15 @@ def test_mcp_tool_definitions_match_pre_threading_wire_schema():
     definitions = [
         tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools
     ]
+    description = next(tool for tool in definitions if tool["name"] == "search_knowledge")
+    code_rule = (
+        '    Default searches return at most two code results when enough notes qualify,\n'
+        '    and collections="codebase" requests code only.\n\n'
+    )
+    assert code_rule in description["description"]
+    description["description"] = description["description"].replace(code_rule, "", 1)
     wire = json.dumps(definitions, ensure_ascii=False, separators=(",", ":")).encode()
-    # Captured at 87660cf before wrapping dispatch in the worker pool.
+    # Captured at 87660cf. The code-selection documentation is the intentional delta.
     assert hashlib.sha256(wire).hexdigest() == "fe1a3fd10784264c344dd241ec28863ba24527b2199f9e5da012af8c58fd2d3a"
 
 
@@ -398,3 +405,31 @@ def test_mcp_dispatch_bounds_calls_and_serializes_embedded_engine(engine, monkey
         assert max_active == 1
     else:
         assert 1 < max_active <= MCP_API_CONCURRENCY
+
+
+def test_default_code_limit_keeps_fusion_order_and_fills_empty_slots(engine):
+    hits = [{"collection": label, "id": index} for index, label in enumerate(
+        ["codebase", "discoveries", "codebase", "codebase", "memory_cards", "codebase", "discoveries"]
+    )]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [0, 1, 2, 4]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 6)] == [0, 1, 2, 3, 4, 6]
+
+
+def test_search_knowledge_only_caps_implicit_collections(engine, monkeypatch):
+    codes = [
+        {"collection": "codebase", "chunk_id": f"code{index}", "score": 0.8,
+         "content": "needle", "metadata": {"file_path": f"/src/code{index}.py"},
+         "matched_terms": ["needle"], "cosine": 0.8}
+        for index in range(4)
+    ]
+    notes = [
+        {"collection": "discoveries", "chunk_id": f"note{index}", "score": 0.6,
+         "content": "needle", "metadata": {}, "matched_terms": ["needle"], "cosine": 0.7}
+        for index in range(4)
+    ]
+
+    monkeypatch.setattr(engine, "_collapse_search_hits", lambda *_: codes + notes)
+    implicit = engine.search_knowledge("needle")
+    explicit = engine.search_knowledge("needle", collections=["codebase", "discoveries"])
+    assert [row.collection for row in implicit.results] == ["codebase"] * 2 + ["discoveries"] * 4
+    assert [row.collection for row in explicit.results] == ["codebase"] * 4 + ["discoveries"] * 2

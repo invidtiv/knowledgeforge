@@ -9,7 +9,7 @@ from corpus import CORPUS, LIVE, verify
 from run_eval import FIXTURES, config_for, data_path
 
 
-def probe(engine, indexed, cache, replay=None):
+def probe(engine, indexed, cache, replay=None, *, default_collections=False):
     """Call the engine and retain full returned notes and pre-cutoff candidate IDs."""
     config = engine.config
     collections = engine._filter_enabled_collections([
@@ -18,7 +18,7 @@ def probe(engine, indexed, cache, replay=None):
         config.discoveries_collection,
     ])
     original = engine.store.query, engine.keyword_index.search_global, engine._collapse_search_hits
-    selected, ranked = [], []
+    ranked = []
     query = project = None
 
     def leg(key, operation, *args, **kwargs):
@@ -36,9 +36,7 @@ def probe(engine, indexed, cache, replay=None):
 
     def collect(hits, threshold):
         ranked[:] = [(hit["collection"], hit["chunk_id"]) for hit in hits]
-        eligible = original[2](hits, threshold)
-        selected[:] = eligible[:6]
-        return eligible
+        return original[2](hits, threshold)
 
     engine.embedder.embed_query = cache.__getitem__
     engine.store.query = vector
@@ -48,14 +46,16 @@ def probe(engine, indexed, cache, replay=None):
     try:
         for index, item in indexed:
             query, project = item["query"], item["project"]
-            selected.clear()
             ranked.clear()
-            result = engine.search(query=query, project=project, collections=collections)
+            result = engine.search(
+                query=query, project=project, collections=None if default_collections else collections,
+                include_conversations=False,
+            )
             rows.append(dict(index=index, **item, confidence=result.confidence,
                              ranked=list(ranked), results=[
-                                 {"key": [hit["collection"], hit["chunk_id"]], "cosine": note.similarity,
+                                 {"key": [note.collection, note.chunk_id], "cosine": note.similarity,
                                   "matched_terms": note.matched_terms, "text": note.content}
-                                 for hit, note in zip(selected, result.results, strict=True)
+                                 for note in result.results
                              ]))
     finally:
         engine.store.query, engine.keyword_index.search_global, engine._collapse_search_hits = original
@@ -104,6 +104,7 @@ def main():
     parser.add_argument("--cache", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--default-collections", action="store_true")
     args = parser.parse_args()
     if args.output.resolve().is_relative_to(LIVE.resolve()):
         parser.error("Place output outside the live data tree")
@@ -119,14 +120,14 @@ def main():
         report = calibrate(engine, negatives, real, cache)
         print(json.dumps(report["selected"]))
     else:
-        probes = probe(engine, enumerate(negatives), cache)
+        probes = probe(engine, enumerate(negatives), cache, default_collections=args.default_collections)
         measures = {
             "all": summary(probes),
             "even": summary([row for row in probes if row["index"] % 2 == 0]),
             "odd": summary([row for row in probes if row["index"] % 2 == 1]),
         }
         report = {"negatives": probes, "summary": measures,
-                  "real": probe(engine, enumerate(real), cache)}
+                  "real": probe(engine, enumerate(real), cache, default_collections=args.default_collections)}
         print(json.dumps(measures))
     args.output.write_text(json.dumps(report, indent=2))
     verify()

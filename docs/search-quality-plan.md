@@ -32,7 +32,7 @@ The prototype of Phases 2 and 3 scored 0.85 and 28/28 on the first two rows. Scr
 | D1 | Commit the 56 uncommitted paths on `master` as a baseline on a new branch | Yes; `bot_token` and `openaiapikeyknowledgeforge` are already git-ignored | Phase 0 |
 | D2 | Change the MCP `search_knowledge` return from a bare list to `{confidence, note, results}` | Yes; REST keeps its list and only gains fields | Phase 4 |
 | D3 | Which projects to index, and the project alias list | Owner approved the project list and map with TailAgent canonical | M4b, Phases 5b and 5d |
-| D4 | Re-enable the `documents` collection (12,450 chunks, currently off) | Keyword-only, after Phase 3, only if the eval does not regress | Phase 5 |
+| D4 | Re-enable the `documents` collection (12,450 chunks, currently off) | Closed. Keyword-only trial reduced recall@6 from 0.940 to 0.920 and nDCG from 0.798 to 0.791 | Phase 5 |
 | D5 | Build the reranker | Decide from Phase 4 numbers | Phase 6 |
 
 ## Execution protocol
@@ -282,7 +282,7 @@ To do
 - [x] Get owner approval for the project list. Add fill-map, fill-map-hub, remote-play at `/home/bsdev/BS/remote-play/app`, battlesim, battleintel, bsbuilds, bslink, bsgazette, bsclaim, thevault and `/home/bsdev/BS/agent-bridge-II` under `TailAgent`. Remove ScraptRunBot and bsvmadminbot. Leave bschat out.
 - [x] Use tracked files from `git ls-files` for Git roots with the existing extension and ignore rules. Retain the filesystem scan for other roots. Dry-run chunk counts before embedding.
 - [x] Implement the bounded project reconciliation used by the rebuild and daily sweeps. It checks hashes for new and changed files, removes out-of-scope paths and skips unchanged chunks. The watcher skips untracked Git code and shares the file replacement path.
-- [ ] Documents (D4): if approved, enable as keyword-only, run the eval, keep only if no measure regresses.
+- [x] Documents (D4): closed. The keyword-only corpus trial reduced gold recall@6 from 0.940 to 0.920 and nDCG from 0.798 to 0.791. Documents stay disabled and their keyword rows remain. The trial never opened the documents vector collection.
 
 5e. One config
 - [x] Point the worktree `.mcp.json` at the API and the repository `config.yaml`.
