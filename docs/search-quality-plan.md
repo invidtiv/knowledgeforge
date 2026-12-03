@@ -63,17 +63,20 @@ Purpose: make every later change measurable against the real code, and make roll
 
 To do
 - [x] Create branch `search-quality` from `master`; commit the current working tree as the baseline (D1).
-- [ ] Back up `keyword_index.sqlite3`, `memory_registry.sqlite3` and the `chromadb/` directory to `~/.local/share/knowledgeforge/backups/20261203-pre-search-quality/`.
-- [ ] Move the audit scripts to `scripts/search_eval/` (`extract_transcripts.py`, `run_eval.py`).
-- [ ] Freeze the 70 real queries as `tests/fixtures/search_eval_queries.json` (query, project, source date).
-- [ ] `run_eval.py` calls the real code path (`engine.search`), not a reimplementation, and prints: on-topic@5, identifier recall@6, singleton pollution, results per query, latency.
-- [ ] Hand-label a gold set: for 25 queries, the ids of the notes that answer them. Add MRR and recall@6 on the gold set to `run_eval.py`.
-- [ ] Record baseline output in `docs/search-eval-results.md`.
+- [x] Back up `keyword_index.sqlite3`, `memory_registry.sqlite3` and the `chromadb/` directory to `~/.local/share/knowledgeforge/backups/20261203-pre-search-quality/`.
+- [x] Move the audit scripts to `scripts/search_eval/` (`extract_transcripts.py`, `run_eval.py`).
+- [x] Freeze the 70 real queries as `tests/fixtures/search_eval_queries.json` (query, project, source date).
+- [x] `run_eval.py` calls the real code path (`engine.search`), not a reimplementation, and prints: on-topic@5, identifier recall@6, singleton pollution, results per query, latency.
+- [x] Hand-label a gold set: for 25 queries, the ids of the notes that answer them. Add MRR and recall@6 on the gold set to `run_eval.py`.
+- [x] Record baseline output in `docs/search-eval-results.md`.
 
 Acceptance criteria
 - `python scripts/search_eval/run_eval.py` on the baseline commit reproduces 0.38 (±0.03), 14/28 (±1) and 19/26 (±1).
 - Gold set exists with 25 labelled queries and a baseline MRR recorded.
-- The eval opens the index read-only and makes no writes (file mtimes unchanged, except the embedding cache).
+- The eval resolves its data directory and refuses the live directory or any path outside the designated disposable corpus.
+- The rollback snapshot matches its capture manifest of file paths, sizes, SHA-256 hashes and mtimes after the eval.
+- Each milestone starts from a fresh copy of the snapshot and records migrations applied to that copy.
+- The eval only opens the disposable corpus. Live index sizes and mtimes may vary as live services continue writing.
 - Backups exist and `sqlite3 <backup> "pragma integrity_check"` returns `ok` for both SQLite files.
 
 ---

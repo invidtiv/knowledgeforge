@@ -1,0 +1,352 @@
+[
+  {
+    "query": "TailAgent release readiness remaining gates P13 cutover BIG fresh reinstall",
+    "project": null,
+    "source_date": "2026-11-03"
+  },
+  {
+    "query": "remote-play TURN coturn relay emulator WebRTC",
+    "project": null,
+    "source_date": "2026-11-12"
+  },
+  {
+    "query": "remote-play client Windows desktop app Electron web client sign-in",
+    "project": null,
+    "source_date": "2026-11-30"
+  },
+  {
+    "query": "remote-play ICE policy tailnet candidates LAN direct connection",
+    "project": "remote-play",
+    "source_date": "2026-11-30"
+  },
+  {
+    "query": "remote-play TURN relay tailscale emulator WebRTC",
+    "project": null,
+    "source_date": "2026-11-12"
+  },
+  {
+    "query": "account_scan job stays planned queued while devices idle, scheduler claim",
+    "project": "fill-map",
+    "source_date": "2026-11-26"
+  },
+  {
+    "query": "review stuck screens stuck_reports stalled accounts unknown screen",
+    "project": "fill-map",
+    "source_date": "2026-11-28"
+  },
+  {
+    "query": "stall triage stuck_reports frames replayed placer_stuck_reports screen_name unidentified review",
+    "project": "fill-map",
+    "source_date": "2026-11-28"
+  },
+  {
+    "query": "BSLauncher ping launcher_state launch observation OPEN_CATS_ACCOUNT_SYNC",
+    "project": "fill-map",
+    "source_date": "2026-11-29"
+  },
+  {
+    "query": "durable_deliveries pending completion blocks placer claims idle emulator frame upload timeout",
+    "project": "fill-map",
+    "source_date": "2026-11-29"
+  },
+  {
+    "query": "emulator watchdog disabled device recovery test idle station restart",
+    "project": "fill-map",
+    "source_date": "2026-11-08"
+  },
+  {
+    "query": "gangfight restore failed requeue account another device stalled timeout",
+    "project": "fill-map",
+    "source_date": "2026-11-28"
+  },
+  {
+    "query": "gangfight promotion_required halt reason",
+    "project": "fill-map",
+    "source_date": "2026-11-29"
+  },
+  {
+    "query": "remote assignment self-fenced lease expired standing down locally placer continues FillMap waiting for coordinator assignment",
+    "project": "fill-map",
+    "source_date": "2026-11-18"
+  },
+  {
+    "query": "gangfight stalled no progress fights 0",
+    "project": "fill-map",
+    "source_date": "2026-11-18"
+  },
+  {
+    "query": "auto-enlist sentry fillmap sentry_map_unavailable no_ownership_data",
+    "project": "fill-map",
+    "source_date": "2026-11-15"
+  },
+  {
+    "query": "fill-map deploy pause jobs drain restart tmux",
+    "project": "fill-map",
+    "source_date": "2026-11-15"
+  },
+  {
+    "query": "FillMap dispatch push batches coordinator pull claim slow pickup multi-station",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "ldlinux station update worker restart offline",
+    "project": "fill-map",
+    "source_date": "2026-11-26"
+  },
+  {
+    "query": "GARAGEEDITOR detection 960 ls-asia0 navigation_timeout championship misdetected",
+    "project": "fill-map",
+    "source_date": "2026-12-03"
+  },
+  {
+    "query": "fillmap three-building map building_positions sentry layout free building B5 scenery tap",
+    "project": "fill-map",
+    "source_date": "2026-11-27"
+  },
+  {
+    "query": "quick fight ultimate league job boxes crowns",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "gangfight stalled city kings looking for rival gang collect prizes tap to watch",
+    "project": "fill-map",
+    "source_date": "2026-11-28"
+  },
+  {
+    "query": "hand back unopened account stalled requeue different emulator",
+    "project": "fill-map",
+    "source_date": "2026-11-28"
+  },
+  {
+    "query": "ls-asia0 slow fill turn capture latency broker",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "placer _job_store_off_loop blocking event loop remote station latency relay upload_artifact",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "fill turn RECONNECT_SKIPPED late reconnect human skip hand-back device held account",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "fillmap BX plan mode linked buildings fill plan coordinator",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "fillmap allocator compute_allocation device_limit floor priority",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "_job_store_off_loop placer blocking RPC event loop remote station latency",
+    "project": "fill-map",
+    "source_date": "2026-11-26"
+  },
+  {
+    "query": "fillmap coordinator double allocation device quick_fight fill unified job claim race",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "fillmap BX plan mode linked buildings one job per order gang_plan",
+    "project": "fill-map",
+    "source_date": "2026-11-26"
+  },
+  {
+    "query": "device_dispatch_acks dispatch ack claim telemetry fillmap assign",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "BSLauncher sync open launch_verify CATS crashed on launch verdict",
+    "project": "fill-map",
+    "source_date": "2026-11-29"
+  },
+  {
+    "query": "BSLauncher diagnostics failure_attribution claim_release launcher_state",
+    "project": "fill-map",
+    "source_date": "2026-11-30"
+  },
+  {
+    "query": "bskillcount kill tracker SentryOG war roster integration",
+    "project": null,
+    "source_date": "2026-11-21"
+  },
+  {
+    "query": "TailAgent G1 BIG disposable chain observer predecessor runbook",
+    "project": null,
+    "source_date": "2026-11-03"
+  },
+  {
+    "query": "Supabase babysharks dashboard errors legacy key sb_secret migration 401",
+    "project": null,
+    "source_date": "2026-11-20"
+  },
+  {
+    "query": "KnowledgeForge search quality query log retrieval relevance",
+    "project": null,
+    "source_date": "2026-12-03"
+  },
+  {
+    "query": "AndroidSyncApp publish_app_update 4.1.11 released in-app update channel credentials",
+    "project": null,
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "AndroidSyncApp log screen activity log filters changelog",
+    "project": null,
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "BSLogs battle event delivery 409 idempotency key opponent unresolved retry",
+    "project": "SentryOG",
+    "source_date": "2026-11-11"
+  },
+  {
+    "query": "database timeout sentry.db locked busy_timeout",
+    "project": "SentryOG",
+    "source_date": "2026-11-11"
+  },
+  {
+    "query": "device type sync Supabase push pull calibration schedule",
+    "project": "SentryOG",
+    "source_date": "2026-12-01"
+  },
+  {
+    "query": "960x540 calibration authoring template device 11 calibrate endpoint sync-from-cloud push",
+    "project": "SentryOG",
+    "source_date": "2026-11-10"
+  },
+  {
+    "query": "station log analysis stalled watcher unidentified screen calibration requests",
+    "project": "SentryOG",
+    "source_date": "2026-11-10"
+  },
+  {
+    "query": "Database work exceeded 10s deadline match_vehicles record_posts SQLite contention history.db",
+    "project": "SentryOG",
+    "source_date": "2026-11-11"
+  },
+  {
+    "query": "battlesim recorded configuration angle counter squad composer engine",
+    "project": "battlesim",
+    "source_date": "2026-11-22"
+  },
+  {
+    "query": "fill-map-hub mobile responsive navbar layout",
+    "project": null,
+    "source_date": "2026-09-12"
+  },
+  {
+    "query": "gazette headline containment auto publish blocked review timeout deepseek model swap",
+    "project": "bsgazette",
+    "source_date": "2026-09-15"
+  },
+  {
+    "query": "Supabase outage 2026-09-14 battle_history city_rankings data missing",
+    "project": null,
+    "source_date": "2026-09-15"
+  },
+  {
+    "query": "bschat chat not receiving messages after reboot",
+    "project": "bschat",
+    "source_date": "2026-09-15"
+  },
+  {
+    "query": "emulator boot grace period ANR systemui restart SentryOG",
+    "project": null,
+    "source_date": "2026-09-23"
+  },
+  {
+    "query": "bslauncher settings overlay name field slots device uuid claims cloned emulator",
+    "project": "bslauncher",
+    "source_date": "2026-09-28"
+  },
+  {
+    "query": "ldlinux station linux VMs register worker",
+    "project": null,
+    "source_date": "2026-11-09"
+  },
+  {
+    "query": "bsrebuild load build by template account inventory feasibility saved builds",
+    "project": null,
+    "source_date": "2026-11-10"
+  },
+  {
+    "query": "battlesim war advisory counter research toolbox limit three builds per account part reuse",
+    "project": null,
+    "source_date": "2026-11-11"
+  },
+  {
+    "query": "supabase anon key usage audit RLS service role",
+    "project": null,
+    "source_date": "2026-11-19"
+  },
+  {
+    "query": "supabase service_role key rotation sb_secret per-backend",
+    "project": null,
+    "source_date": "2026-11-20"
+  },
+  {
+    "query": "bskillcount sentry sync kc_wars kill merge window",
+    "project": null,
+    "source_date": "2026-11-21"
+  },
+  {
+    "query": "battlesim pure simulator stats model engine standalone cats-sim protobuf Opponent",
+    "project": null,
+    "source_date": "2026-11-22"
+  },
+  {
+    "query": "C10 task stage owned rounds helper admission disabled task stage trace",
+    "project": null,
+    "source_date": "2026-11-23"
+  },
+  {
+    "query": "remote station device enable disable sync Remote Console primary heartbeat control drain",
+    "project": "fill-map",
+    "source_date": "2026-11-23"
+  },
+  {
+    "query": "stream attribution profile new CATS version libCATS sha256 frida",
+    "project": null,
+    "source_date": "2026-11-24"
+  },
+  {
+    "query": "Claude config audit hooks vercel plugin disabled",
+    "project": null,
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "fillmap allocator floors fill plan per-building account list six-building dispatch",
+    "project": "fill-map",
+    "source_date": "2026-11-25"
+  },
+  {
+    "query": "TailAgent disk reclaim cleanup manifest private-evidence BIG",
+    "project": null,
+    "source_date": "2026-11-27"
+  },
+  {
+    "query": "rp-agent-own2d big-pengu agent start restart session 1 interactive scheduled task linuxld",
+    "project": null,
+    "source_date": "2026-11-30"
+  },
+  {
+    "query": "bs-amd-test remote-play agent config access ssh user how to deploy",
+    "project": null,
+    "source_date": "2026-11-30"
+  },
+  {
+    "query": "CATS data consent dialog tap does not dismiss wide layout Linux stations",
+    "project": "fill-map",
+    "source_date": "2026-12-02"
+  }
+]

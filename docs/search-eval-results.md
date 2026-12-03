@@ -1,8 +1,8 @@
 # Search evaluation results
 
-## M0 — baseline gate blocked
+## M0 revision 1 — read-only reproduction
 
-The 2026-12-03 audit reconstructed ranking from retrieved candidates. Its reference values are 0.38 on-topic@5 (21 queries), 14/28 identifier recall@6 and 19/26 with a runbook or fact in the top 3. No real-engine baseline has been measured yet. Eval scoring will exclude notes created on or after 2026-12-03.
+The 2026-12-03 audit reconstructed ranking from retrieved candidates. Its reference values are 0.38 on-topic@5 (21 queries), 14/28 identifier recall@6 and 19/26 with a runbook or fact in the top 3. At this point no real-engine baseline had been measured.
 
 The installed Chroma Rust backend requires write access during startup. The following reproduction creates an isolated temporary database, seeds a collection and opens it in a fresh process with read-only permissions. It exits 1 with `chromadb.errors.InternalError: error returned from database: (code: 8) attempt to write a readonly database`. The error occurs in Rust bindings initialization, before collection lookup or search.
 
@@ -40,4 +40,71 @@ with tempfile.TemporaryDirectory() as directory:
 PY
 ```
 
-Pending review is whether to allow writable, disposable Chroma storage during evaluation while verifying that the frozen source has unchanged file hashes and mtimes. The live services and indexes were untouched.
+The planner approved a writable, disposable corpus and checks against the sealed snapshot.
+
+## M0 revision 2 — snapshot, harness and gold set
+
+The harness calls `KnowledgeForgeEngine.search` with the MCP search collection defaults and the audit's six-result limit. It builds the engine normally, including keyword bootstrap, using the worktree configuration and paths within the disposable corpus. It uses the audit's 70 cached embeddings for the configured provider and model. Reported embedding latency is cache lookup time. Search latency includes engine retrieval and ranking. Candidate inspection and metric computation happen outside the measured interval.
+
+The 25 gold queries comprise 15 project-filtered and 10 unfiltered queries. The labels identify 46 relevant notes, give one-line reasons and name the pools that surfaced each note. `--pools` collects up to 20 results from each baseline, keyword-only and vector-only pool. The independent legs use the matching candidates returned by the baseline engine's backing stores, ordered by BM25 or distance. Some pools have fewer than 20 eligible candidates. Gold MRR assigns zero where no labelled note appears in the first six. Gold recall is the macro-average share of labelled notes returned by the given rank.
+
+Scoring excludes 44 entries (26 code chunks, six discoveries and 12 memory cards) from the evaluated collections with `created_at` on or after 2026-12-03. The audit's two additional identifier hits are both `stuck_reports` cases (fixture indices 6 and 7). The two cards in their real or reconstructed top lists were created at 00:31 and 00:55 UTC on December 3. Their exclusion accounts for the two consistent misses against the audit. Run 3 gained one different identifier hit, `durable_deliveries`, which run 4 missed. The real-engine measurements retain the approved cutoff.
+
+The baseline emitted intermittent keyword errors across fresh copies, including SQLite API misuse, tuple-index failures and missing BM25 values. `KeywordIndex` uses one SQLite connection with `check_same_thread=False` for searches submitted concurrently by the engine. An isolated synthetic `KeywordIndex` probe against five collections returned correct rows for 100/100 sequential calls. Twelve threads sharing the same instance returned correct rows for 200/240 calls, incorrect rows for 34 and exceptions for six. The harness preserved the actual behavior and kept stderr from the final two runs, with 35 and 36 keyword warnings respectively.
+
+### Snapshot and isolation
+
+- Rollback backup is `~/.local/share/knowledgeforge/backups/20261203-pre-search-quality`. Both SQLite files were copied via Python's backup API and both integrity checks returned `ok`.
+- The sealed manifest covers 39 data files and records path, size, SHA-256 and mtime. The initial SQLite integrity check created two empty WAL files and their shared-memory sidecars. The recorded hashes and mtimes still matched. The four sidecars were removed, and backup SQLite probes now use `mode=ro&immutable=1`. The verifier rejects unexpected files immediately under the snapshot directory.
+- `corpus.py reset` verifies the backup, replaces the single writable corpus and copies the sealed data. Phase 0 uses no migrations. Keyword counts before and after each engine construction were identical. The output was `{'codebase': 8052, 'conversations': 24253, 'discoveries': 1, 'documents': 12450, 'facts': 1, 'memory_cards': 2080, 'runbooks': 1}`.
+- The resolved data path must equal the designated corpus. The guard checks required database files and rejects symlinks and hard-linked files inside the corpus. Chroma, keyword and registry paths are assigned explicitly inside that directory before engine construction. The runner resolves and rejects report and cache paths within the live data tree.
+- The snapshot and corpus each use 939 MiB. The private audit inputs and eval artifacts use roughly 43 MiB. The audit replay, embedding cache, and candidate texts are outside Git.
+
+### Snapshot service operations
+
+`lsof` identified REST and MCP as the two services holding the stores. A planner-owned Claude stdio MCP process also held all three stores from a T3 scope before the planner terminated it. It came from the repo's in-process MCP setup and used the older user config. This is evidence for Phase 5a and 5e.
+
+The snapshot procedure stopped `knowledgeforge-mcp-watchdog.timer`, `knowledgeforge-ingest-queue.timer`, `knowledgeforge-api.service`, and `knowledgeforge-mcp.service`, then started them in reverse order. The ingest-queue and watchdog services were inactive before the copy. The stop/copy/start sequence took 47.1 seconds and REST health reported `ok` 53.8 seconds after the sequence began. The MCP client connected to `http://127.0.0.1:8743/mcp` and returned three search results. Both timers were active with their next run scheduled. Service configuration and unit files were untouched.
+
+### Reproduce
+
+Run from this worktree. The private audit directory contains the preserved audit inputs, including the JSON conversion of the original 70-query embedding cache.
+
+```bash
+export PYTHONPATH="$PWD/src"
+python=/home/bsdev/knowledgeforge/.venv/bin/python
+audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
+"$python" -c 'import knowledgeforge; print(knowledgeforge.__file__)'
+"$python" scripts/search_eval/corpus.py reset
+"$python" scripts/search_eval/run_eval.py --cache "$audit/embedding-cache.json" --output "$audit/review.json"
+"$python" scripts/search_eval/corpus.py verify
+"$python" scripts/search_eval/run_eval.py --data-dir "$HOME/.local/share/knowledgeforge" --cache "$audit/embedding-cache.json" --output "$audit/refusal.json"
+```
+
+The last command exits 2 with `Refusing data directory /home/bsdev/.local/share/knowledgeforge` before importing the engine. For an independent run, reset the corpus again. Generate a per-query audit comparison with the preserved `analyze.py` and `replay.json` in the trusted audit directory:
+
+```bash
+"$python" scripts/search_eval/compare_audit.py "$audit" "$audit/baseline3.json" "$audit/baseline4.json" --output "$audit/per-query-diff.json"
+```
+
+### Measured baseline
+
+Both final runs started from a fresh corpus copy with no migrations and used the same embeddings and gold labels. The audit comparison file contains result IDs and metric contributions for every query.
+
+| Measure | Audit reference | Fresh run 3 | Fresh run 4 |
+|---|---:|---:|---:|
+| On-topic@5 (n=21) | 0.381 | 0.305 | 0.324 |
+| Identifier recall@6 (n=28) | 14/28 | 13/28 | 12/28 |
+| Fact or runbook in top 3 (n=26) | 19/26 | 18/26 | 18/26 |
+| Gold MRR@6 (n=25) | — | 0.341 | 0.303 |
+| Gold recall@3 (n=25) | — | 0.327 | 0.307 |
+| Gold recall@6 (n=25) | — | 0.347 | 0.327 |
+| Queries returning fewer than six (n=70) | — | 4 | 5 |
+| Search seconds p50 / p90 | 2.1 / 7.0 live | 0.466 / 0.984 | 0.609 / 1.018 |
+| Cached embedding microseconds p50 / p90 | — | 2.10 / 2.58 | 1.85 / 2.99 |
+
+The real-path on-topic scores missed tolerance, identifier recall missed tolerance on run 4, and the two runs yielded different metrics. The singleton metric passed on both runs. Two pre-gold diagnostic runs also disagreed on topic score (0.381 and 0.352) and returned 12/28 identifiers on each run.
+
+The audit exported timestamps for a subset of calls. Fixture extraction recovered the missing dates from matching transcript tool calls or tool results, while preserving the original fixture order and query/project pairs. Every fixture entry has a date from 2026-09-12 through 2026-12-03.
+
+The existing test suite passed 79 tests using `PYTHONPATH="$PWD/src" KNOWLEDGEFORGE_SECRETS_FILE=/dev/null /home/bsdev/knowledgeforge/.venv/bin/python -m pytest -q`.
