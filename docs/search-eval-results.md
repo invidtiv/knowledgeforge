@@ -1209,3 +1209,62 @@ every 60 s and vectors hourly, the estimated sampler wall-time duty is
 0.64%. Both cadences are configurable. Re-measure the full-filter
 pass after the code index rebuild. A warming response stays healthy
 for up to ten minutes, with no watchdog journal message.
+
+### M5c–g live deployment
+
+Deployed at `beb1d63` with rollback tag `pre-search-quality-m5cg`.
+The suite passed all 133 tests. All 78 ranked lists matched M4b.
+The live API listened after 3.27 s, first reported `warming`, and
+reported `ok` after 21.50 s. The first search answered in 3.12 s,
+compared with the previous 14.4 s. The search after `ok` took 1.52 s.
+Both returned six results. Under 12 concurrent searches, cached health
+took 31.8 ms median and 274.2 ms maximum.
+
+All seven collection parity checks passed. Six populated vector
+collections passed with zero failing filters. Project overviews were
+empty. The manually triggered watchdog exited 0 with no health journal
+message. The new processes logged no errors in the deployment checks.
+Outgoing MCP PID 3052106 logged eight incomplete ASGI responses while
+shutting down at 18:32:44 CET.
+
+REST probe rows 1833–1846 had zero empty responses and zero leg errors.
+Engine latency was 3,667.7/3,773.5 ms p50/p90 and embedding latency was
+1,009.1/1,270.7 ms under the probe load. Exclude these rows from the
+real-agent watch.
+
+#### Ingest queue and search telemetry
+
+The persisted queue contains 28 projects, all `done`. Its latest
+completion was WellnessReachAI at 2026-06-02 13:30:35 UTC. The seven
+scheduled runs from 17:15 through 18:45 CET on December 3 exited
+successfully with `idle` and “No pending projects remain in the
+ingestion queue.” Only running, retry and pending projects are eligible.
+A scheduled tick does not revisit completed projects. New project
+names enter as pending, but a rebuild must also reset the retained
+projects and their saved cursors.
+
+The displayed June timestamp is the persisted queue completion.
+Successful ingests that create chunks through REST can advance it in
+memory until the next API restart. The watcher independently recorded
+44 non-dashboard file events with nonzero chunks in the preceding
+24 hours, including five chunks for
+`bshomebot/tests/test_doorman_adapters.py` at 01:28:16 CET.
+The queue timestamp cannot establish the freshness of the whole code
+index. No queue state was changed in this deployment.
+
+The 18:35:19 CET health snapshot reported 30 rows with errors among
+1,478 searches. These match 29 pre-repair vector fallbacks and one
+transport error. Row 381 is from the planner's every-filter probe.
+Rows 477–480 and 482–484 are pre-repair checks. The remaining fallback
+rows are within 509–668, during retry verification before applying the
+repair. Row 839 is the planner's aborted probe after a provider
+disconnect at 18:01:01 CET. After it aged out, the 19:01:19 CET
+health snapshot showed zero error rows among 1,010 searches.
+
+#### Watcher observation
+
+The first 15 minutes, from 18:32:57.411 to 18:47:57.411 CET, had
+zero dashboard ingests and zero indexed-file events. No natural
+source change appeared in the journal, so the positive live check
+remains open. The scratch path tests passed. The 24-hour volume check
+and the seven-day zero-vector-error window remain open.
