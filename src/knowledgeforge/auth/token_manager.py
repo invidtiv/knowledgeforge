@@ -14,12 +14,14 @@ def create_token(
     secret: str,
     algorithm: str = "HS256",
     ttl: int = 3600,
+    scope: str = "knowledgeforge:a2a",
 ) -> str:
     """Create a signed JWT for an approved session."""
     now = time.time()
     payload = {
         "sub": session_id,
         "ip": client_ip,
+        "scope": scope,
         "iat": now,
         "exp": now + ttl,
     }

@@ -1,0 +1,310 @@
+# Search quality: implementation plan
+
+Status: proposed, 2026-12-03. Nothing in this plan has been implemented.
+Source: read-only audit of 122 real `search_knowledge` calls (70 unique queries) from agent transcripts, Sep 12 to Dec 3, 2026.
+
+## Goal
+
+An agent that searches KnowledgeForge gets the stored note that answers its question in the first results, can read it in full, and is told when nothing relevant exists. We can see every query and what was returned.
+
+## Baseline (measured 2026-12-03)
+
+| Measure | Baseline | How measured |
+|---|---|---|
+| On-topic share of top 5, unfiltered queries that name a system (n=21) | 0.38 | Project-match proxy, replay |
+| Rare identifier from the query found in top 6 (n=28) | 14/28 | Token exists in 1 to 8 stored notes |
+| Unfiltered queries with the lone runbook or fact in top 3 (n=26) | 19/26 | Replay |
+| Calls returning a full page regardless of relevance | 102/103 | Transcripts |
+| Discoveries in keyword index / in vector store | 1 / 561 | SQLite counts |
+| Code vector errors in the MCP server process | 58 of 81 searches | journald since Nov 8 |
+| Live search latency | 2.1 s median, 7.0 s p90 | journald |
+| Query log with returned results | none | |
+
+The prototype of Phases 2 and 3 scored 0.85 and 28/28 on the first two rows. Scripts: `/tmp/kf-audit` (throwaway, moved into the repo in Phase 0).
+
+## Decisions needed from the owner
+
+| # | Decision | Recommendation | Blocks |
+|---|---|---|---|
+| D1 | Commit the 56 uncommitted paths on `master` as a baseline on a new branch | Yes; `bot_token` and `openaiapikeyknowledgeforge` are already git-ignored | Phase 0 |
+| D2 | Change the MCP `search_knowledge` return from a bare list to `{confidence, note, results}` | Yes; REST keeps its list and only gains fields | Phase 4 |
+| D3 | Which projects to index, and the project alias list | Draft in Phase 5 for approval | Phase 5 |
+| D4 | Re-enable the `documents` collection (12,450 chunks, currently off) | Keyword-only, after Phase 3, only if the eval does not regress | Phase 5 |
+| D5 | Build the reranker | Decide from Phase 4 numbers | Phase 6 |
+
+## Order and size
+
+| Phase | What | Size | Depends on | Touches running services |
+|---|---|---|---|---|
+| 0 | Baseline, backups, eval harness | S | D1 | No |
+| 1 | Query log | S | 0 | Restart |
+| 2 | Keyword index parity | S | 0 | Restart, one-time backfill |
+| 3 | Ranking | M | 2 | Restart |
+| 4 | Result payload and tools | M | 3, D2 | Restart |
+| 5 | Operations and index hygiene | M | 1, D3, D4 | Yes |
+| 6 | Reranker (optional) | M | 4, D5 | Restart |
+
+One commit series per phase on branch `search-quality`. Each phase ends with the eval run and a note of the numbers in this file.
+
+---
+
+## Phase 0: baseline and eval harness
+
+Purpose: make every later change measurable against the real code, and make rollback possible.
+
+To do
+- [ ] Create branch `search-quality` from `master`; commit the current working tree as the baseline (D1).
+- [ ] Back up `keyword_index.sqlite3`, `memory_registry.sqlite3` and the `chromadb/` directory to `~/.local/share/knowledgeforge/backups/20261203-pre-search-quality/`.
+- [ ] Move the audit scripts to `scripts/search_eval/` (`extract_transcripts.py`, `run_eval.py`).
+- [ ] Freeze the 70 real queries as `tests/fixtures/search_eval_queries.json` (query, project, source date).
+- [ ] `run_eval.py` calls the real code path (`engine.search`), not a reimplementation, and prints: on-topic@5, identifier recall@6, singleton pollution, results per query, latency.
+- [ ] Hand-label a gold set: for 25 queries, the ids of the notes that answer them. Add MRR and recall@6 on the gold set to `run_eval.py`.
+- [ ] Record baseline output in `docs/search-eval-results.md`.
+
+Acceptance criteria
+- `python scripts/search_eval/run_eval.py` on the baseline commit reproduces 0.38 (±0.03), 14/28 (±1) and 19/26 (±1).
+- Gold set exists with 25 labelled queries and a baseline MRR recorded.
+- The eval opens the index read-only and makes no writes (file mtimes unchanged, except the embedding cache).
+- Backups exist and `sqlite3 <backup> "pragma integrity_check"` returns `ok` for both SQLite files.
+
+---
+
+## Phase 1: query log
+
+Purpose: answer "what was searched and what was given" from data from now on.
+
+Design
+- New `src/knowledgeforge/core/query_log.py`, SQLite file `query_log.sqlite3` in `data_dir`, WAL, mode 0600.
+- Table `search_events`: `id, ts, surface (mcp-http|mcp-stdio|rest|a2a|cli), tool, query, args_json, project, collections, n_candidates, n_returned, latency_ms, embed_ms, errors_json, results_json`.
+- `results_json` per result: `rank, collection, chunk_id, project, title, score, cosine, bm25, kw_rank`.
+- Table `context_fetches`: `ts, surface, ref, start_line, line_count`, so we can see whether agents open results.
+- Written at the one choke point, [engine.py:420](../src/knowledgeforge/core/engine.py) `search()`, plus `search_conversations()` at line 3012, which does not go through `search()`.
+
+To do
+- [ ] Implement `QueryLog` (append, prune, stats); a logging failure is caught and never fails a search.
+- [ ] Pass `surface` and `tool` from `mcp_server.py`, `rest_api.py` and `auth/a2a.py` into the engine call.
+- [ ] Log `get_knowledge_context` calls to `context_fetches`.
+- [ ] Config: `query_log_enabled: true`, `query_log_retention_days: 180`; prune from the existing 15-minute queue timer.
+- [ ] CLI: `knowledgeforge queries tail`, `queries stats --days N`, `queries export --since DATE` (JSONL).
+- [ ] REST: `GET /api/v1/queries?since=&limit=` on loopback only.
+- [ ] Tests: one row per search, results captured, logging failure does not break search, prune works.
+- [ ] Document in `docs/operations.md`.
+
+Acceptance criteria
+- One search through each of MCP HTTP (8743), MCP stdio and REST (8742) produces exactly one row each, with the correct `surface` and the full result list.
+- With `query_log.sqlite3` made read-only, searches still succeed and one warning is logged.
+- `knowledgeforge queries stats --days 7` prints: searches, zero-result rate, error count per collection, latency p50 and p90, share of searches followed by a context fetch.
+- Rows older than the retention window are gone after a prune run.
+
+---
+
+## Phase 2: keyword index parity
+
+Purpose: every stored note is findable by its exact words. Today discoveries, facts and runbooks are written to the vector store only.
+
+Root cause
+- [discovery/manager.py:118](../src/knowledgeforge/discovery/manager.py) `create()` and the update, confirm and reject paths never touch the keyword index.
+- [engine.py:2513](../src/knowledgeforge/core/engine.py) `store_semantic_record()` has the same gap.
+- [engine.py:126](../src/knowledgeforge/core/engine.py) `_bootstrap_keyword_index()` skips any collection whose keyword count is above zero, so one row hides 560 missing ones.
+- `get_stats()` reports keyword counts only.
+
+To do
+- [ ] Add `KeywordIndex.delete_by_ids(collection, ids)`.
+- [ ] Give `DiscoveryManager` the keyword index; sync on create, merge-update, update, confirm and reject.
+- [ ] Sync the keyword index in `store_semantic_record`, `update_semantic_record_status`, `replace_semantic_record` and discovery promotion.
+- [ ] Replace the bootstrap rule with reconciliation: compare id sets per collection, upsert missing rows, delete orphans.
+- [ ] CLI `knowledgeforge index reconcile [--dry-run] [--collection X]`. Run automatically at start-up for the small collections only (discoveries, facts, runbooks, project_overviews, memory_cards).
+- [ ] `get_stats()` returns vector count, keyword count and `parity` per collection; `/api/v1/health` reports `degraded` when any collection drifts by more than 1%.
+- [ ] One-time backfill on the live index (expected: 560 discoveries, 5 facts, 2 runbooks, about 190 conversation chunks).
+- [ ] Tests: store, update and reject a discovery and a semantic record; assert keyword search follows each step.
+
+Acceptance criteria
+- After the backfill, vector and keyword counts are equal for discoveries, facts, runbooks and memory_cards; `index reconcile --dry-run` reports zero changes.
+- A new discovery containing a unique token is returned by a keyword-only query for that token immediately after `store_discovery` returns.
+- A rejected discovery no longer appears in keyword results.
+- `/api/v1/stats` shows both counts and `parity: ok` for every collection.
+- Eval: identifier recall@6 does not drop below baseline (the gain arrives with Phase 3).
+
+---
+
+## Phase 3: ranking
+
+Purpose: rank by evidence, not by position inside a collection.
+
+Root cause, [engine.py:516 to 598](../src/knowledgeforge/core/engine.py)
+- Keyword score is `1/(1+rank)` per collection, so the first keyword hit of every collection gets +0.30 however weak the match. A collection with one row always wins that bonus.
+- Vector score is `1 - distance/2`, which maps unrelated text to about 0.65 and squeezes the useful range to about 0.035 after weighting.
+- Trust multiplies the whole score (a discovery loses 15%, an unconfirmed one more), which outweighs the similarity signal.
+- `min_score_threshold` 0.35 sits below the score of unrelated text, so it never filters.
+- `_build_where_filter` sets `project = None` (line 687) and filters after retrieval, which starves large collections.
+
+Design
+- Vector leg: top N per collection (N = max(40, 5 × max_results)), similarity = `1 - distance`.
+- Keyword leg: one FTS query across the selected collections (`collection IN (...)`), ordered by BM25, so scores are comparable across collections.
+- Fusion: weighted reciprocal rank fusion over the two global rankings (`k = 60`), times a soft trust factor `0.85 + 0.15 × trust` so trust breaks ties.
+- Returned per result: `score` (fused, normalised to 0 to 1), `similarity` (cosine), `matched_terms` (query terms present).
+- Relevance floor replaces the dead threshold: drop a result with cosine below `search_min_cosine` and fewer than `search_min_matched_terms` matched terms. Both values are calibrated on the gold set.
+- Response-level `confidence: high | medium | low` from top cosine and term coverage.
+- All weights and limits live in config.
+
+To do
+- [ ] Extract fusion into a pure function `fuse(vector_hits, keyword_hits, params)` in a new `core/ranking.py`, with unit tests.
+- [ ] Add a global BM25 query to `KeywordIndex` (multi-collection, project filter in SQL).
+- [ ] Rewrite `engine.search()` to use the two legs and `fuse()`; keep the public signature and the `n_results` / `min_score` aliases.
+- [ ] Project filter push-down: add a lowercased `project_norm` metadata field at write time, backfill it by metadata update (no re-embedding), and filter in the vector query.
+- [ ] Calibrate `search_min_cosine` and `search_min_matched_terms` on the gold set: keep at least 95% of gold notes.
+- [ ] Collapse duplicates: at most 2 chunks per file, and one result per identical normalised title.
+- [ ] Unit tests built from recorded audit cases:
+  - a one-row collection with a weak match does not reach the top 3;
+  - "remote-play TURN coturn relay" ranks a remote-play TURN note first;
+  - a query with no related notes returns `confidence: low` and fewer than `max_results` results.
+- [ ] Run the eval; record numbers in `docs/search-eval-results.md`.
+
+Note: `_score_with_boost` ([engine.py:741](../src/knowledgeforge/core/engine.py)) is already unused. Leave it; removal is a separate clean-up.
+
+Acceptance criteria (eval through the real code path)
+- On-topic@5 at least 0.80 (baseline 0.38).
+- Identifier recall@6 at least 26/28 (baseline 14/28).
+- Lone runbook or fact in top 3 for at most 2 of 26 unfiltered queries (baseline 19).
+- Gold-set MRR improves over baseline and no gold query loses more than 2 ranks.
+- At least 3 of the 70 replayed queries return fewer than `max_results` results (baseline: none trimmed by score).
+- A project-filtered code query returns code from that project when the project is indexed.
+- Latency in the eval run: p50 at most 1.5 s, p90 at most 3 s.
+- Existing tests pass; REST `/api/v1/search` response shape is unchanged apart from added fields.
+
+---
+
+## Phase 4: result payload and tools
+
+Purpose: an agent can judge and read a result without a second call, and can make that second call when it needs to.
+
+Root cause
+- [models.py:138](../src/knowledgeforge/core/models.py) `SearchSnippet` carries only `text_preview, file_path, start_line, end_line, score`.
+- Previews are cut at 700 characters ([engine.py:803](../src/knowledgeforge/core/engine.py)); 79% of discoveries and 48% of memory cards are longer.
+- Discoveries return an empty `file_path`, so `get_knowledge_context` cannot fetch the rest.
+- A project filter that matches nothing returns an empty list with no explanation.
+- Project names are fragmented: 90 distinct values, with four spellings of one project.
+
+To do
+- [ ] Extend `SearchSnippet` with `ref, collection, project, title, date, status, trust, similarity, matched_terms` (additive).
+- [ ] Stable refs: `memory://<id>` (exists), `discovery://<id>`, `semantic://<type>/<id>`, file path plus lines for code and documents.
+- [ ] Notes (memory cards, discoveries, facts, runbooks) return full text up to 2,000 characters; code, documents and conversations stay at 700 with path and lines.
+- [ ] Memory card text returns body and why only; project, type, title and status move to their fields.
+- [ ] `get_knowledge_context` accepts `discovery://` and `semantic://` refs and returns the full text.
+- [ ] MCP `search_knowledge` returns `{confidence, note, results}` (D2). When a project filter matches no stored notes, `note` says so and lists the three closest known project names.
+- [ ] Project aliases: `project_aliases` in config, applied in `_canonical_project_name` on write and on query; one-time migration of registry, vector metadata and keyword rows for the approved list (D3).
+- [ ] Rewrite the `search_knowledge` docstring to state what is indexed, what each field means and when to pass `project`.
+- [ ] Remove the duplicated header block in `search_memory_cards` output ([mcp_server.py:247](../src/knowledgeforge/interfaces/mcp_server.py)).
+- [ ] Update `docs/api-reference.md` and the bootstrap prompt in `docs/`.
+- [ ] Contract tests for the snippet fields, the three ref types and the empty-project note.
+
+Acceptance criteria
+- A 1,500-character discovery is returned complete in one `search_knowledge` call.
+- `get_knowledge_context("discovery://<id>", 1)` returns the full discovery text; the same for `semantic://`.
+- Every result has non-empty `ref`, `collection` and `title`, and a `project` whenever the stored note has one.
+- A search with `project="bschat"` (no stored notes) returns `results: []` and a `note` naming the closest projects.
+- After the alias migration, the approved variants resolve to one project name each, and a filtered search returns notes stored under every former variant.
+- A default 6-result response is at most 14,000 characters.
+- Eval numbers are equal to or better than Phase 3.
+
+---
+
+## Phase 5: operations and index hygiene
+
+Purpose: the index stays correct and current without attention.
+
+Root cause
+- Two processes own the same embedded vector store: the REST API (code ingest) and the MCP server (discoveries, memory cards). The MCP process reports "Error finding id" for code vectors on 58 of 81 searches; the REST process does not.
+- The watcher re-ingests `Remote-Sync/.cache/remotesync/dashboard.json` about every 4 seconds: 7,479 of 8,404 ingests since Nov 8.
+- [watcher_lightweight.py:100](../src/knowledgeforge/interfaces/watcher_lightweight.py) matches ignore patterns as substrings of the full path, so `build` also excludes `bsbuilds`.
+- `project_paths` is stale: ScraptRunBot was deleted on 2026-10-31 and is 26% of the code index; fill-map (65 of 122 queries) and other active projects are absent.
+- The code vector directory is 332 MB for 8,052 vectors, about seven times the expected size.
+- Sessions started in this repo load `~/.config/knowledgeforge/config.yaml`, an older file that names a different embedding model.
+
+To do
+
+5a. Single owner
+- [ ] Stopgap today: restart `knowledgeforge-mcp.service`; confirm a code search returns vector hits.
+- [ ] Parity table: each of the 22 MCP tools against a REST route; add the missing routes (at least project context).
+- [ ] Add a thin REST client with the method names `mcp_server.py` uses; `get_engine()` returns it when `KNOWLEDGEFORGE_API_URL` is set.
+- [ ] Set `KNOWLEDGEFORGE_API_URL=http://127.0.0.1:8742` in `knowledgeforge-mcp.service` and in `.mcp.json`; keep the in-process engine only behind an explicit `KNOWLEDGEFORGE_MCP_BACKEND=engine`.
+- [ ] CLI commands that open the engine print a warning when the API is running; document "stop services first" for the maintenance scripts in `scripts/`.
+
+5b. Rebuild the code index
+- [ ] With services stopped and a backup taken, drop and rebuild the `codebase` collection from the approved project list (re-embedding about 8,000 chunks; cost is small, confirm against current pricing before running).
+
+5c. Watcher
+- [ ] Match ignore patterns on path components, reusing the logic in `engine._should_ignore_project_path`.
+- [ ] Add `.cache` to `ignore_patterns`.
+- [ ] Test: `bsbuilds/app.py` is watched; `.cache/x.json` and `node_modules/x.js` are not.
+
+5d. Coverage
+- [ ] Draft the project list for approval (D3). Candidates present on disk and absent from config: fill-map, fill-map-hub, remote-play, battlesim, battleintel, bsbuilds, bslink, bsgazette, bschat, bsclaim, thevault, agent-bridge-II. Remove ScraptRunBot.
+- [ ] Dry-run chunk counts per project before ingesting; ingest through the existing queue.
+- [ ] Documents (D4): if approved, enable as keyword-only, run the eval, keep only if no measure regresses.
+
+5e. One config
+- [ ] Point `.mcp.json` at the repo `config.yaml` (or at the API after 5a); archive `~/.config/knowledgeforge/config.yaml` with a dated suffix. `secrets.env` stays where it is.
+
+5f. Health
+- [ ] `/api/v1/health` reports: parity per collection, a vector self-test per collection, last successful ingest, search error rate over the last hour from the query log.
+- [ ] Feed a degraded result into the existing watchdog timer and its Telegram alert.
+
+5g. Records
+- [ ] Update `/home/bsdev/AGENTS.md` for the service changes and add a dated entry at the top of `/home/bsdev/reports/agents-changelog.md` (what changed, backup path, evidence).
+
+Acceptance criteria
+- `lsof` shows `chroma.sqlite3` open in exactly one long-running process.
+- Seven days of query log contain zero vector errors for any collection.
+- Watcher ingests of `dashboard.json` in 24 hours: 0. Total single-file ingests per day drop by at least 80%.
+- The code index contains no ScraptRunBot chunks and no project named `src`, `scripts`, `components` or similar path fragments.
+- The code vector directory is under 100 MB after the rebuild.
+- A search with `project="fill-map"` returns at least one code result for a query that names a fill-map source symbol.
+- A session started in this repo and a session started elsewhere report the same embedding model and data directory.
+- `/api/v1/health` returns `ok`; breaking parity on purpose turns it `degraded` and triggers one alert.
+- Eval numbers are equal to or better than Phase 4.
+- AGENTS.md and the changelog are updated in the same change-set.
+
+---
+
+## Phase 6: reranker (optional, gated)
+
+Build only if, after Phase 4, gold-set recall@3 is below 0.80 or the query log shows agents rephrasing the same search within a session in more than 20% of sessions.
+
+Design
+- Second stage over the top 30 fused candidates; `reranker_provider: none | llm | cross-encoder` in config, default `none`.
+- First version scores candidates 0 to 3 with the model already configured as `memory_answer_model`, strict JSON output, 2.5 s timeout, fall back to fused order on any failure.
+- Cache by query and candidate-id hash.
+- The reranker score becomes the relevance floor ("drop below 1").
+
+To do
+- [ ] Spike: measure quality and latency of the LLM scorer and of a local cross-encoder on CPU against the gold set.
+- [ ] Implement the chosen provider behind the config flag; log reranker latency and cost in the query log.
+- [ ] Tests: timeout and malformed output fall back to fused order.
+- [ ] Eval and record.
+
+Acceptance criteria
+- Gold-set nDCG@6 improves by at least 10% relative to Phase 3.
+- Added latency at most 1.5 s at p90.
+- With the reranker endpoint unreachable, every search still returns results.
+- Cost per search is recorded and reported by `queries stats`.
+
+---
+
+## Out of scope
+
+- Replacing the vector store or the embedding model. The right note typically scores about 0.7 cosine against 0.4 to 0.5 for the rest, so the embeddings separate well.
+- Changing the conversations collection (24,253 chunks; no agent queried it in the audited period).
+- The memory-card answer synthesis path.
+
+## Rollback
+
+- Code: each phase is its own commit series; revert the series and restart the services.
+- Data: restore the Phase 0 backups. Phases 2, 4 and 5b take a fresh dated backup before their one-time migration.
+- The query log is additive and can be deleted without effect on search.
+
+## Definition of done
+
+- Phases 0 to 5 accepted, with eval numbers recorded per phase in `docs/search-eval-results.md`.
+- Seven consecutive days of query log with no vector errors and health `ok`.
+- A summary of outcomes stored in KnowledgeForge.

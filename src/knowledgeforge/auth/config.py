@@ -23,14 +23,37 @@ class AuthGatewayConfig(BaseSettings):
     gateway_host: str = "100.115.155.120"
     gateway_port: int = 8744
     upstream_url: str = "http://127.0.0.1:8743"
+    api_upstream_url: str = "http://127.0.0.1:8742"
 
     # JWT
     jwt_secret: str = ""  # Generated at startup if empty
     jwt_algorithm: str = "HS256"
-    session_ttl_seconds: int = 21600  # 6 hours
+    session_ttl_seconds: int = 1800  # 30 minutes
 
     # X-Auth shared secret gate
     x_auth_secret: str = ""
+    legacy_x_auth_bypass_enabled: bool = False
+
+    # Fixed-station OAuth. This is a separate, machine-only path for /mcp.
+    station_oauth_enabled: bool = False
+    station_oauth_issuer_url: str = "https://shark.babysharks.fyi"
+    station_oauth_jwks_url: str = "http://127.0.0.1:3000/jwks.json"
+    station_oauth_audience: str = "authenticated"
+    station_oauth_required_scope: str = "knowledgeforge:mcp"
+    station_oauth_allowlist_file: str = (
+        "~/.config/knowledgeforge/fixed-stations.json"
+    )
+    station_oauth_jwks_cache_seconds: int = 300
+    station_oauth_clock_leeway_seconds: int = 30
+
+    # A2A facade
+    public_base_url: str = "http://127.0.0.1:8744"
+    a2a_documents_collections: list[str] = ["documents"]
+    a2a_memory_cards_collections: list[str] = ["memory_cards"]
+    a2a_conversations_collections: list[str] = ["conversations"]
+    a2a_openbrain_collections: list[str] = ["openbrain"]
+    a2a_max_results: int = 8
+    a2a_max_result_chars: int = 1800
 
     # Telegram bot
     telegram_bot_token: str = ""  # REQUIRED for remote auth
@@ -90,3 +113,7 @@ class AuthGatewayConfig(BaseSettings):
     @property
     def db_path_expanded(self) -> str:
         return os.path.expanduser(self.db_path)
+
+    @property
+    def station_oauth_allowlist_file_expanded(self) -> str:
+        return os.path.expanduser(self.station_oauth_allowlist_file)

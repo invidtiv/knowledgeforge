@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import http.client
 import os
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -98,7 +101,9 @@ def _pid_exists(pid: int) -> bool:
 
 def _acquire_lock(config: KnowledgeForgeConfig, stale_seconds: int = 3600) -> tuple[bool, str]:
     path = _lock_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
     now = time.time()
+    reason = "acquired"
 
     if path.exists():
         try:
@@ -107,31 +112,61 @@ def _acquire_lock(config: KnowledgeForgeConfig, stale_seconds: int = 3600) -> tu
             pid = int(data.get("pid", 0))
             if pid and _pid_exists(pid):
                 return False, f"Queue already running (pid={pid})"
-            if created_at and (now - created_at) < stale_seconds:
-                path.unlink(missing_ok=True)
-                path.write_text(json.dumps({"pid": os.getpid(), "created_at": now}), encoding="utf-8")
-                return True, "reclaimed-dead-lock"
+            reason = "reclaimed-dead-lock" if pid else "reclaimed-empty-lock"
+            if created_at and (now - created_at) >= stale_seconds:
+                reason = "reclaimed-stale-lock"
         except Exception:
-            pass
-        # stale/bad lock -> remove
+            reason = "reclaimed-bad-lock"
         path.unlink(missing_ok=True)
 
     path.write_text(json.dumps({"pid": os.getpid(), "created_at": now}), encoding="utf-8")
-    return True, "acquired"
+    return True, reason
 
 
 def _release_lock(config: KnowledgeForgeConfig) -> None:
     _lock_path(config).unlink(missing_ok=True)
 
 
-def run_once() -> dict[str, Any]:
-    config = KnowledgeForgeConfig.load_config()
+def _rest_run_once_url(config: KnowledgeForgeConfig) -> str:
+    host = config.rest_host
+    if host in {"0.0.0.0", "::"}:
+        host = "127.0.0.1"
+    return f"http://{host}:{config.rest_port}/api/v1/queue/run-once"
+
+
+def run_once_via_api(config: KnowledgeForgeConfig | None = None) -> dict[str, Any]:
+    config = config or KnowledgeForgeConfig.load_config()
+    request = urllib.request.Request(
+        _rest_run_once_url(config),
+        data=b"{}",
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    timeout = max(30, int(config.queue_time_budget_seconds or 0) + 120)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except TimeoutError as exc:
+        return {"status": "api_timeout", "error": str(exc)}
+    except urllib.error.URLError as exc:
+        if isinstance(getattr(exc, "reason", None), TimeoutError):
+            return {"status": "api_timeout", "error": str(exc)}
+        return {"status": "api_unavailable", "error": str(exc)}
+    except (http.client.RemoteDisconnected, ConnectionError, OSError) as exc:
+        return {"status": "api_unavailable", "error": str(exc)}
+
+
+def run_once(
+    config: KnowledgeForgeConfig | None = None,
+    engine: KnowledgeForgeEngine | None = None,
+) -> dict[str, Any]:
+    config = config or KnowledgeForgeConfig.load_config()
     acquired, reason = _acquire_lock(config)
     if not acquired:
         return {"status": "locked", "message": reason}
 
     try:
-        engine = KnowledgeForgeEngine(config)
+        engine = engine or KnowledgeForgeEngine(config)
         state = load_state(config)
 
         project = pick_next_project(state)

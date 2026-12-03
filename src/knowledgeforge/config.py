@@ -82,6 +82,14 @@ class KnowledgeForgeConfig(BaseSettings):
     openai_api_key: str = ""
     openrouter_api_key: str = ""
 
+    # Deep memory answer synthesis
+    memory_answer_provider: str = "auto"  # auto | openrouter | openai | custom
+    memory_answer_model: str = "openai/gpt-4o-mini"
+    memory_answer_api_base: str = ""
+    memory_answer_api_key: str = ""
+    memory_answer_scan_limit: int = 1000
+    memory_answer_batch_size: int = 25
+
     # ChromaDB
     chroma_persist_dir: str = ""  # defaults to {data_dir}/chromadb
     keyword_index_path: str = ""  # defaults to {data_dir}/keyword_index.sqlite3
@@ -95,6 +103,8 @@ class KnowledgeForgeConfig(BaseSettings):
     runbooks_collection: str = "runbooks"
     project_overviews_collection: str = "project_overviews"
     memory_cards_collection: str = "memory_cards"
+    keyword_only_collections: list[str] = Field(default_factory=list)
+    documents_enabled: bool = True
 
     # Chunking
     max_chunk_size: int = 400
@@ -133,6 +143,7 @@ class KnowledgeForgeConfig(BaseSettings):
     ob1_supabase_url: str = ""
     ob1_supabase_key: str = ""
     ob1_access_key: str = ""
+    ob1_auto_ingest: bool = True
 
     # File patterns
     obsidian_extensions: list[str] = Field(default_factory=lambda: [".md"])

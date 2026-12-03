@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
 from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.config import KnowledgeForgeConfig
@@ -20,6 +21,7 @@ from knowledgeforge.core.models import (
     ProjectInfo,
     SemanticRecord,
     MemoryCard,
+    MemoryCardAnswer,
 )
 
 logger = logging.getLogger(__name__)
@@ -153,6 +155,18 @@ class MemoryCardStatusUpdateRequest(BaseModel):
     """Update memory card lifecycle state."""
     status: str
     current_truth: Optional[bool] = None
+
+
+class MemoryCardAnswerRequest(BaseModel):
+    """Deep memory-card answer request."""
+    question: str
+    project: Optional[str] = None
+    memory_type: Optional[str] = None
+    status: Optional[str] = None
+    current_truth: Optional[bool] = None
+    max_cards: int = 5
+    scan_limit: Optional[int] = None
+    use_model: bool = True
 
 
 class DiscoveryPromotionRequest(BaseModel):
@@ -514,6 +528,22 @@ async def search_memory_cards(request: SearchRequest):
     )
 
 
+@app.post("/api/v1/memory-cards/answer", response_model=MemoryCardAnswer)
+async def answer_memory_cards(request: MemoryCardAnswerRequest):
+    """Review matching memory cards and synthesize findings with limited returned cards."""
+    engine = get_engine()
+    return engine.answer_memory_cards(
+        question=request.question,
+        project=request.project,
+        memory_type=request.memory_type,
+        status=request.status,
+        current_truth=request.current_truth,
+        max_cards=request.max_cards,
+        scan_limit=request.scan_limit,
+        use_model=request.use_model,
+    )
+
+
 @app.patch("/api/v1/memory-cards/{card_id}", response_model=MemoryCard)
 async def update_memory_card_status(card_id: str, request: MemoryCardStatusUpdateRequest):
     """Promote, verify, archive, or otherwise update a memory card status."""
@@ -615,7 +645,7 @@ async def ingest(request: IngestRequest):
         name = request.project_name or os.path.basename(request.path)
         return engine.ingest_project(request.path, name, request.full_reindex)
     else:
-        return engine.ingest_file(request.path)
+        return engine.ingest_file(request.path, project_name=request.project_name)
 
 
 @app.get("/api/v1/projects")
@@ -681,6 +711,14 @@ async def queue_status():
     }
 
 
+@app.post("/api/v1/queue/run-once")
+async def queue_run_once():
+    engine = get_engine()
+    from knowledgeforge.ingest_queue import run_once
+
+    return await run_in_threadpool(run_once, config=engine.config, engine=engine)
+
+
 @app.get("/api/v1/stats")
 async def get_stats():
     """
@@ -743,10 +781,9 @@ async def delete_documents(
     engine = get_engine()
     total_deleted = 0
 
-    collections = [
-        engine.config.docs_collection,
-        engine.config.code_collection,
-    ]
+    collections = [engine.config.code_collection]
+    if getattr(engine.config, "documents_enabled", True):
+        collections.insert(0, engine.config.docs_collection)
 
     for collection in collections:
         try:
@@ -889,6 +926,14 @@ async def import_ob1_thoughts(req: OB1ImportRequest):
             updated_at=thought.get("updated_at", datetime.now(timezone.utc).isoformat()),
         )
         chunks.append(chunk)
+
+    if not getattr(engine.config, "documents_enabled", True):
+        return {
+            "imported": 0,
+            "skipped": len(chunks),
+            "reason": "documents_disabled",
+            "thought_ids": [t["id"] for t in thoughts],
+        }
 
     # Store in documents collection
     engine.store.add(

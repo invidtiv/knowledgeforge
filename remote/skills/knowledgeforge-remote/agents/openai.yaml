@@ -1,0 +1,4 @@
+interface:
+  display_name: "KnowledgeForge Remote"
+  short_description: "Use KnowledgeForge over the private Tailscale endpoint."
+  default_prompt: "Use $knowledgeforge-remote to retrieve or maintain shared KnowledgeForge memory over Tailscale."

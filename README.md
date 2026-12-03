@@ -155,6 +155,30 @@ Benefits:
 - Better stability under multiple IDE/agent clients
 - Works across Codex, Claude, Gemini, and Windsurf using the same endpoint
 
+### Remote PCs over Tailscale
+
+The deployed gateway is private to `100.115.155.120:8744`; there is no public
+KnowledgeForge endpoint. Install the MCP wrapper and related agent skills from
+a checkout:
+
+```bash
+scripts/install-remote-client.sh
+```
+
+Windows PowerShell:
+
+```powershell
+.\scripts\install-remote-client.ps1
+```
+
+See [remote MCP client configuration](docs/remote-mcp-client-configs.md) and
+the [Tailscale-private deployment runbook](docs/tailscale-private-deployment.md).
+Fixed unattended workstations should use the separate machine-identity
+installer and [fixed-station OAuth runbook](docs/fixed-station-oauth.md); this
+keeps the existing interactive authentication path intact.
+Remote PCs can obtain both installers, OAuth tooling, and agent skills from the
+private [Tailscale station-kit server](docs/station-kit-download-server.md).
+
 Available MCP tools:
 - `search_knowledge` — Search docs, code, and discoveries
 - `get_knowledge_context` — Read exact file lines after a search hit

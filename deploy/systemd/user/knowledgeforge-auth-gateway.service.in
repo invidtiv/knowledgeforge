@@ -1,0 +1,27 @@
+[Unit]
+Description=KnowledgeForge Tailscale-only Auth Gateway
+Wants=network-online.target knowledgeforge-api.service knowledgeforge-mcp.service
+After=network-online.target knowledgeforge-api.service knowledgeforge-mcp.service
+
+[Service]
+Type=simple
+WorkingDirectory=@REPO_ROOT@
+Environment=KNOWLEDGEFORGE_AUTH_GATEWAY_PORT=8744
+Environment=KNOWLEDGEFORGE_AUTH_UPSTREAM_URL=http://127.0.0.1:8743
+Environment=KNOWLEDGEFORGE_AUTH_API_UPSTREAM_URL=http://127.0.0.1:8742
+Environment=KNOWLEDGEFORGE_AUTH_TELEGRAM_BOT_TOKEN_FILE=@REPO_ROOT@/bot_token
+Environment=KNOWLEDGEFORGE_AUTH_LEGACY_X_AUTH_BYPASS_ENABLED=true
+Environment=KNOWLEDGEFORGE_AUTH_STATION_OAUTH_ENABLED=true
+Environment=KNOWLEDGEFORGE_AUTH_STATION_OAUTH_ISSUER_URL=https://shark.babysharks.fyi
+Environment=KNOWLEDGEFORGE_AUTH_STATION_OAUTH_JWKS_URL=http://127.0.0.1:3000/jwks.json
+Environment=KNOWLEDGEFORGE_AUTH_STATION_OAUTH_AUDIENCE=authenticated
+Environment=KNOWLEDGEFORGE_AUTH_STATION_OAUTH_REQUIRED_SCOPE=knowledgeforge:mcp
+Environment=KNOWLEDGEFORGE_AUTH_STATION_OAUTH_ALLOWLIST_FILE=%h/.config/knowledgeforge/fixed-stations.json
+EnvironmentFile=%h/.config/knowledgeforge/tailscale.env
+EnvironmentFile=%h/.config/knowledgeforge/secrets.env
+ExecStart=@REPO_ROOT@/.venv/bin/python -m knowledgeforge.auth.gateway
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

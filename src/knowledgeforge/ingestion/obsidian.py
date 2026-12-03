@@ -222,7 +222,7 @@ class ObsidianParser:
                 file_path = root_path / file
 
                 # Skip if not markdown or should be ignored
-                if file_path.suffix not in self.config.obsidian_extensions:
+                if file_path.suffix.lower() not in self.config.obsidian_extensions:
                     continue
                 if self._should_ignore(file_path):
                     continue
@@ -265,7 +265,7 @@ class ObsidianParser:
                 file_path = root_path / file
 
                 # Skip if not markdown or should be ignored
-                if file_path.suffix not in self.config.obsidian_extensions:
+                if file_path.suffix.lower() not in self.config.obsidian_extensions:
                     continue
                 if self._should_ignore(file_path):
                     continue

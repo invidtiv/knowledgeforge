@@ -1,7 +1,8 @@
 [Unit]
-Description=KnowledgeForge MCP Auth Gateway
+Description=KnowledgeForge Tailscale-only Auth Gateway
 Documentation=https://github.com/bsdev/knowledgeforge
-After=network.target
+Wants=network-online.target
+After=network-online.target tailscaled.service
 # Start after the MCP server if it runs as a service
 After=knowledgeforge-api.service
 

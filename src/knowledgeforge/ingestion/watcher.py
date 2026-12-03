@@ -55,7 +55,8 @@ class _DebouncedHandler(FileSystemEventHandler):
         # Delete chunks for this file from store
         try:
             source_file = os.path.basename(path)
-            self.engine.store.delete_by_source_file(self.engine.config.docs_collection, source_file)
+            if getattr(self.engine.config, "documents_enabled", True):
+                self.engine.store.delete_by_source_file(self.engine.config.docs_collection, source_file)
             self.engine.store.delete_by_source_file(self.engine.config.code_collection, source_file)
         except Exception as e:
             logger.error(f"Failed to handle deletion of {path}: {e}")

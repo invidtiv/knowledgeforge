@@ -143,7 +143,7 @@ class MemoryRegistry:
         clauses: list[str] = []
         params: list[Any] = []
         if project:
-            clauses.append("project = ?")
+            clauses.append("lower(project) = lower(?)")
             params.append(project)
         if memory_type:
             clauses.append("type = ?")

@@ -1,0 +1,4 @@
+interface:
+  display_name: "KFreport MCP"
+  short_description: "Ingest durable session memory through private KnowledgeForge MCP."
+  default_prompt: "Use $kfreport-mcp to extract this session into durable KnowledgeForge memory cards through the configured private MCP connection."

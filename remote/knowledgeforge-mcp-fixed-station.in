@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+access_token=$(node "@CLIENT@" token "@STATE@")
+if [[ -z "$access_token" ]]; then
+    echo "OAuth issuer returned an empty access token." >&2
+    exit 1
+fi
+trap 'unset access_token' EXIT
+exec npx -y mcp-remote \
+    "@ENDPOINT@" \
+    --transport http-only \
+    --header "Authorization: Bearer $access_token"

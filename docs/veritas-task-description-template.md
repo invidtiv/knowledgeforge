@@ -35,11 +35,11 @@ Done criteria:
 ## Example CLI usage
 
 ```bash
-vk create "Stabilize Tailscale Funnel routing for KnowledgeForge auth gateway" \
+vk create "Stabilize Tailscale-private routing for KnowledgeForge auth gateway" \
   --type infra \
   --priority high \
   --project knowledgeforge \
-  --description "Objective:\nStabilize the public HTTPS Funnel route so it consistently reaches the auth gateway without 502s.\n\nScope:\n- In scope: Funnel mapping, serve config, proxy target verification, remote validation\n- Out of scope: redesign of the auth gateway itself\n\nConstraints:\n- localhost MCP must remain private\n- Funnel must point to the auth gateway, not raw MCP\n\nExpected outputs:\n- stable Funnel route\n- documented setup/recovery procedure\n- remote verification result\n\nAcceptance criteria:\n- HTTPS endpoint returns auth-gated response, not 502\n- mapping survives re-check/restart\n\nDone criteria:\n- route is verified remotely\n- task comment summarizes final known-good configuration" \
+  --description "Objective:\nStabilize the Tailscale-only route so it consistently reaches the auth gateway.\n\nScope:\n- In scope: Tailscale bind, listener verification, remote validation\n- Out of scope: redesign of the auth gateway itself\n\nConstraints:\n- localhost MCP must remain private\n- no public or wildcard listener\n\nExpected outputs:\n- stable private route\n- documented recovery procedure\n- remote verification result\n\nAcceptance criteria:\n- Tailscale endpoint returns the auth-gated response\n- public and non-Tailscale listeners are absent\n\nDone criteria:\n- route is verified remotely\n- task comment summarizes final known-good configuration" \
   --json
 ```
 

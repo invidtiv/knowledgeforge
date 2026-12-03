@@ -61,14 +61,20 @@ project_paths:
     name: supabase-admin
   - path: /home/bsdev/BS/supabase-schema-viz
     name: supabase-schema-viz
-  - path: /home/bsdev/BS/thevault
-    name: thevault
+  - path: /home/bsdev/TS/wellnessreachai
+    name: WellnessReachAI
 
 # Embedding
 embedding_provider: openrouter
 embedding_model: openai/text-embedding-3-small
 embedding_device: cpu
 embedding_batch_size: 16
+
+# Deep memory answer synthesis
+memory_answer_provider: auto
+memory_answer_model: openai/gpt-4o-mini
+memory_answer_scan_limit: 1000
+memory_answer_batch_size: 25
 
 # Chunking
 max_chunk_size: 1000
@@ -100,6 +106,11 @@ conversation_enrichment_dir: /home/bsdev/knowledgeforge/data/enriched_conversati
 conversation_max_tool_result_chars: 500
 conversation_sync_on_start: true
 
+# Collections
+documents_enabled: false
+keyword_only_collections:
+  - documents
+
 # Ignore patterns
 ignore_patterns:
   - node_modules
@@ -114,13 +125,8 @@ ignore_patterns:
   - .trash
 
 # OB1 (Open Brain) Bridge
-# Set real values in ~/.config/knowledgeforge/secrets.env using:
-# KNOWLEDGEFORGE_OB1_SUPABASE_URL=...
-# KNOWLEDGEFORGE_OB1_SUPABASE_KEY=...
-# KNOWLEDGEFORGE_OB1_ACCESS_KEY=...
-ob1_supabase_url: ""
-ob1_supabase_key: ""
-ob1_access_key: ""
+# Credentials loaded from ~/.config/knowledgeforge/secrets.env
+ob1_auto_ingest: true
 
 project_ingest_overrides:
   ScraptRunBot:
@@ -128,3 +134,7 @@ project_ingest_overrides:
       - Plans
       - Changelogs
       - docs/archive
+  WellnessReachAI:
+    skip_code: true
+    ignore_patterns:
+      - designs

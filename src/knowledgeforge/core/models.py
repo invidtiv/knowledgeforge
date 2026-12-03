@@ -112,6 +112,10 @@ class Chunk(BaseModel):
             if value:  # Only include non-empty strings
                 metadata[field_name] = value
 
+        project_value = self.project_name or self.frontmatter_project
+        if project_value:
+            metadata["project_normalized"] = project_value.casefold()
+
         return metadata
 
 
@@ -191,6 +195,7 @@ class Discovery(BaseModel):
             metadata["context"] = self.context
         if self.project:
             metadata["project"] = self.project
+            metadata["project_normalized"] = self.project.casefold()
         if self.source_session:
             metadata["source_session"] = self.source_session
         if self.confirmed_at:
@@ -290,6 +295,7 @@ class ConversationExchange(BaseModel):
             "exchange_id": self.exchange_id,
             "session_id": self.session_id,
             "project": self.project,
+            "project_normalized": self.project.casefold(),
             "timestamp": self.timestamp,
             "source_agent": self.source_agent,
             "line_start": self.line_start,
@@ -431,6 +437,7 @@ class SemanticRecord(BaseModel):
             "record_id": self.record_id,
             "title": self.title,
             "project": self.project,
+            "project_normalized": self.project.casefold(),
             "record_type": self.record_type,
             "source_agent": self.source_agent,
             "source_session": self.source_session,
@@ -578,6 +585,7 @@ class MemoryCard(BaseModel):
             "category": self.type,
             "project": self.project,
             "project_name": self.project,
+            "project_normalized": self.project.casefold(),
             "title": self.title,
             "status": self.status,
             "confidence": self.confidence_score(),
@@ -627,6 +635,40 @@ class MemoryCard(BaseModel):
             if part.isdigit():
                 nums.append(int(part))
         return nums
+
+
+class MemoryCardFinding(BaseModel):
+    """A synthesized finding grounded in one or more memory cards."""
+
+    claim: str
+    confidence: str = "medium"
+    supporting_card_ids: list[str] = Field(default_factory=list)
+    conflicting_card_ids: list[str] = Field(default_factory=list)
+
+
+class MemoryCardAnswerSelection(BaseModel):
+    """A returned card plus why it was selected for the caller."""
+
+    card: MemoryCard
+    score: float = 0.0
+    reason_selected: str = ""
+
+
+class MemoryCardAnswer(BaseModel):
+    """Deep memory answer over all matching cards, with limited returned cards."""
+
+    question: str
+    answer: str
+    findings: list[MemoryCardFinding] = Field(default_factory=list)
+    selected_cards: list[MemoryCardAnswerSelection] = Field(default_factory=list)
+    considered_count: int = 0
+    returned_count: int = 0
+    scan_limit: int = 0
+    scan_limit_reached: bool = False
+    model_used: str = ""
+    model_status: str = "not_requested"
+    filters: dict = Field(default_factory=dict)
+    coverage: dict = Field(default_factory=dict)
 
 
 class ProjectInfo(BaseModel):

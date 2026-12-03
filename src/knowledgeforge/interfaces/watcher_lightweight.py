@@ -46,21 +46,93 @@ class LightweightWatcher:
     def _is_supported(self, path: str) -> bool:
         """Check if file extension is supported."""
         ext = Path(path).suffix.lower()
-        return ext in self.config.obsidian_extensions or ext in self.config.code_extensions
+        obsidian_exts = (
+            {item.lower() for item in self.config.obsidian_extensions}
+            if getattr(self.config, "documents_enabled", True)
+            else set()
+        )
+        code_exts = {item.lower() for item in self.config.code_extensions}
+        return ext in obsidian_exts or ext in code_exts
+
+    def _project_for_path(self, path: str) -> tuple[str, Path | None]:
+        path_obj = Path(path).expanduser().resolve()
+        selected_name = ""
+        selected_root = None
+
+        for project in self.config.project_paths:
+            project_path = project.get("path", "")
+            if not project_path:
+                continue
+
+            root = Path(project_path).expanduser().resolve()
+            try:
+                path_obj.relative_to(root)
+            except ValueError:
+                continue
+
+            if selected_root is None or len(root.parts) > len(selected_root.parts):
+                selected_name = str(project.get("name") or "")
+                selected_root = root
+
+        return selected_name, selected_root
+
+    @staticmethod
+    def _matches_project_pattern(path: Path, project_root: Path, pattern: str) -> bool:
+        normalized = str(pattern).strip().replace("\\", "/").strip("/")
+        if not normalized:
+            return False
+
+        try:
+            rel_path = path.relative_to(project_root)
+        except ValueError:
+            rel_path = path
+
+        rel_norm = str(rel_path).replace(os.sep, "/")
+        rel_parts = {part for part in rel_path.parts if part}
+
+        if "/" in normalized:
+            return rel_norm == normalized or rel_norm.startswith(f"{normalized}/")
+
+        return normalized == path.name or normalized in rel_parts
 
     def _should_ignore(self, path: str) -> bool:
         """Check if path matches ignore patterns."""
         for pattern in self.config.ignore_patterns:
             if pattern in path:
                 return True
+
+        project_name, project_root = self._project_for_path(path)
+        if project_name and project_root:
+            override = self.config.get_project_ingest_override(project_name)
+            path_obj = Path(path).expanduser().resolve()
+            if any(
+                self._matches_project_pattern(path_obj, project_root, pattern)
+                for pattern in override.ignore_patterns
+            ):
+                return True
+
+            ext = path_obj.suffix.lower()
+            obsidian_exts = (
+                {item.lower() for item in self.config.obsidian_extensions}
+                if getattr(self.config, "documents_enabled", True)
+                else set()
+            )
+            code_exts = {item.lower() for item in self.config.code_extensions}
+            if override.skip_markdown and ext in obsidian_exts:
+                return True
+            if override.skip_code and ext in code_exts:
+                return True
+
         return False
 
     def _index_file(self, path: str) -> bool:
         """Trigger file indexing via REST API."""
         try:
             url = f"{self.api_url}/api/v1/ingest"
+            project_name, _ = self._project_for_path(path)
             payload = {
                 "path": path,
+                "project_name": project_name,
                 "full_reindex": False
             }
 
@@ -113,8 +185,12 @@ class LightweightWatcher:
         try:
             source_file = os.path.basename(path)
             
-            # Delete from both collections (file could be in either)
-            for collection in [self.config.docs_collection, self.config.code_collection]:
+            # Delete from active collections only (file could be in either)
+            collections = [self.config.code_collection]
+            if getattr(self.config, "documents_enabled", True):
+                collections.insert(0, self.config.docs_collection)
+
+            for collection in collections:
                 url = f"{self.api_url}/api/v1/collections/{collection}/documents"
                 params = {"source_file": source_file}
                 
@@ -141,7 +217,11 @@ class LightweightWatcher:
         handler = _LightweightHandler(self)
         
         # Watch Obsidian vault
-        if self.config.obsidian_vault_path and os.path.isdir(self.config.obsidian_vault_path):
+        if (
+            getattr(self.config, "documents_enabled", True)
+            and self.config.obsidian_vault_path
+            and os.path.isdir(self.config.obsidian_vault_path)
+        ):
             self._observer.schedule(handler, self.config.obsidian_vault_path, recursive=True)
             logger.info(f"Watching vault: {self.config.obsidian_vault_path}")
 

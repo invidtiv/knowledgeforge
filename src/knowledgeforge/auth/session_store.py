@@ -8,7 +8,10 @@ import uuid
 import secrets
 import string
 import logging
+import json
+import re
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -62,6 +65,24 @@ CREATE TABLE IF NOT EXISTS x_auth_connections (
     terminated_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_xauth_ip_status ON x_auth_connections(client_ip, status);
+
+CREATE TABLE IF NOT EXISTS a2a_tasks (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    client_ip TEXT NOT NULL,
+    user_agent TEXT DEFAULT '',
+    query TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    completed_at REAL,
+    response_json TEXT,
+    files_accessed_json TEXT DEFAULT '[]',
+    redactions_json TEXT DEFAULT '{}',
+    error TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_a2a_tasks_session ON a2a_tasks(session_id);
+CREATE INDEX IF NOT EXISTS idx_a2a_tasks_client_ip ON a2a_tasks(client_ip);
 """
 
 # Deduplication window: if an X-Auth connection from the same IP was seen
@@ -71,9 +92,18 @@ _XAUTH_DEDUP_WINDOW = 300  # 5 minutes
 # How long a terminated-IP block remains in effect.
 _XAUTH_TERMINATION_TTL = 21600  # 6 hours
 
+_A2A_AGENT_PATH_RE = re.compile(r"^/a2a/([a-z0-9_-]+)/tasks(?:/|$)")
+
 
 def _short_id() -> str:
     return "".join(secrets.choice(_SHORT_ID_CHARS) for _ in range(_SHORT_ID_LEN))
+
+
+def _scope_for_requested_path(path: str) -> str:
+    match = _A2A_AGENT_PATH_RE.match(path or "")
+    if match:
+        return f"knowledgeforge:a2a:{match.group(1)}"
+    return "knowledgeforge:a2a"
 
 
 class SessionStore:
@@ -185,6 +215,7 @@ class SessionStore:
         token = tm.create_token(
             row["id"], row["client_ip"],
             self.jwt_secret, self.jwt_algorithm, self.session_ttl,
+            scope=_scope_for_requested_path(row["requested_path"]),
         )
         thash = tm.token_hash(token)
 
@@ -331,6 +362,16 @@ class SessionStore:
             "SELECT * FROM sessions WHERE client_ip=? AND status='pending' "
             "ORDER BY created_at DESC LIMIT 1",
             (ip,),
+        ) as cur:
+            row = await cur.fetchone()
+            return row if row else None
+
+    async def get_pending_for_ip_and_path(self, ip: str, path: str):
+        """Return the most recent pending session for an IP/path pair, if any."""
+        async with self._db.execute(
+            "SELECT * FROM sessions WHERE client_ip=? AND requested_path=? AND status='pending' "
+            "ORDER BY created_at DESC LIMIT 1",
+            (ip, path),
         ) as cur:
             row = await cur.fetchone()
             return row if row else None
@@ -520,6 +561,96 @@ class SessionStore:
             (message_id, connection_id),
         )
         await self._db.commit()
+
+    # ── A2A task tracking ──────────────────────────────────
+
+    async def create_a2a_task(
+        self,
+        *,
+        task_id: str,
+        session_id: str | None,
+        client_ip: str,
+        user_agent: str,
+        query: str,
+    ) -> None:
+        now = time.time()
+        await self._db.execute(
+            "INSERT INTO a2a_tasks "
+            "(id, session_id, client_ip, user_agent, query, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, 'working', ?, ?)",
+            (task_id, session_id, client_ip, user_agent or "", query, now, now),
+        )
+        await self._db.commit()
+        await self._audit(
+            "a2a_task_created",
+            session_id=session_id,
+            client_ip=client_ip,
+            detail=f"task_id={task_id} query={query[:160]}",
+        )
+
+    async def complete_a2a_task(
+        self,
+        *,
+        task_id: str,
+        response: dict[str, Any],
+        files_accessed: list[str],
+        redactions: dict[str, Any],
+        status: str = "completed",
+    ) -> None:
+        now = time.time()
+        await self._db.execute(
+            "UPDATE a2a_tasks SET status=?, updated_at=?, completed_at=?, "
+            "response_json=?, files_accessed_json=?, redactions_json=? WHERE id=?",
+            (
+                status,
+                now,
+                now,
+                json.dumps(response, ensure_ascii=True),
+                json.dumps(files_accessed, ensure_ascii=True),
+                json.dumps(redactions, ensure_ascii=True),
+                task_id,
+            ),
+        )
+        await self._db.commit()
+        await self._audit(
+            "a2a_task_completed",
+            detail=(
+                f"task_id={task_id} files={len(files_accessed)} "
+                f"redactions={json.dumps(redactions, ensure_ascii=True)[:200]}"
+            ),
+        )
+
+    async def fail_a2a_task(self, *, task_id: str, error: str) -> None:
+        now = time.time()
+        await self._db.execute(
+            "UPDATE a2a_tasks SET status='failed', updated_at=?, completed_at=?, error=? WHERE id=?",
+            (now, now, error[:500], task_id),
+        )
+        await self._db.commit()
+        await self._audit("a2a_task_failed", detail=f"task_id={task_id} error={error[:200]}")
+
+    async def get_a2a_task(self, task_id: str) -> dict | None:
+        async with self._db.execute(
+            "SELECT * FROM a2a_tasks WHERE id=?", (task_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        if not row:
+            return None
+        return {
+            "id": row["id"],
+            "session_id": row["session_id"],
+            "client_ip": row["client_ip"],
+            "user_agent": row["user_agent"],
+            "query": row["query"],
+            "status": row["status"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "completed_at": row["completed_at"],
+            "response": json.loads(row["response_json"]) if row["response_json"] else None,
+            "files_accessed": json.loads(row["files_accessed_json"] or "[]"),
+            "redactions": json.loads(row["redactions_json"] or "{}"),
+            "error": row["error"],
+        }
 
     # ── Helpers ─────────────────────────────────────────────
 

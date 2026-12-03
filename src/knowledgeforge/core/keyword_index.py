@@ -130,7 +130,7 @@ class KeywordIndex:
         filter_values = filters or {}
         project_name = filter_values.get("project_name") or filter_values.get("project")
         if project_name:
-            where_clauses.append("project_name = ?")
+            where_clauses.append("lower(project_name) = lower(?)")
             params.append(str(project_name))
 
         language = filter_values.get("language")
@@ -204,6 +204,51 @@ class KeywordIndex:
             ).fetchone()
         return int(row["cnt"] if row else 0)
 
+    def stats(self, collection: str, project_name: str | None = None) -> dict[str, int]:
+        where_clauses = ["collection = ?"]
+        params: list[Any] = [collection]
+        if project_name:
+            where_clauses.append("lower(project_name) = lower(?)")
+            params.append(project_name)
+
+        row = self.conn.execute(
+            f"""
+            SELECT
+                COUNT(*) AS chunk_count,
+                COUNT(DISTINCT file_path) AS file_count
+            FROM keyword_chunks
+            WHERE {' AND '.join(where_clauses)}
+            """,
+            params,
+        ).fetchone()
+        if not row:
+            return {"chunk_count": 0, "file_count": 0}
+        return {
+            "chunk_count": int(row["chunk_count"] or 0),
+            "file_count": int(row["file_count"] or 0),
+        }
+
+    def get_file_hash(self, collection: str, file_path: str) -> str:
+        row = self.conn.execute(
+            """
+            SELECT metadata_json
+            FROM keyword_chunks
+            WHERE collection = ? AND file_path = ?
+            LIMIT 1
+            """,
+            (collection, file_path),
+        ).fetchone()
+        if not row:
+            return ""
+
+        try:
+            metadata = json.loads(row["metadata_json"] or "{}")
+        except json.JSONDecodeError:
+            return ""
+
+        content_hash = metadata.get("content_hash") or metadata.get("source_file_hash")
+        return str(content_hash or "")
+
     def delete_by_file_path(self, collection: str, file_path: str) -> None:
         with self.conn:
             self.conn.execute(
@@ -214,7 +259,7 @@ class KeywordIndex:
     def delete_by_project(self, collection: str, project_name: str) -> None:
         with self.conn:
             self.conn.execute(
-                "DELETE FROM keyword_chunks WHERE collection = ? AND project_name = ?",
+                "DELETE FROM keyword_chunks WHERE collection = ? AND lower(project_name) = lower(?)",
                 (collection, project_name),
             )
 

@@ -972,11 +972,15 @@ def memory_audit():
 # === INGESTION QUEUE ===
 
 @queue_app.command("run-once")
-def queue_run_once():
+def queue_run_once(
+    api: bool = typer.Option(True, "--api/--direct", help="Run through REST API or in this process"),
+):
     """Run one deterministic project-ingest queue step."""
-    from knowledgeforge.ingest_queue import run_once
-    result = run_once()
+    from knowledgeforge.ingest_queue import run_once, run_once_via_api
+    result = run_once_via_api() if api else run_once()
     console.print_json(data=result)
+    if result.get("status") in {"api_unavailable", "api_timeout"}:
+        raise typer.Exit(1)
 
 
 @queue_app.command("status")

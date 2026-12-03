@@ -10,10 +10,11 @@ from functools import lru_cache
 
 logger = logging.getLogger(__name__)
 
-# Hybrid-search chunking defaults requested by design.
+# Keep default chunking dependency-free for queue/watcher stability. Operators
+# can still set KNOWLEDGEFORGE_TOKENIZER_MODEL to a Hugging Face model.
 DEFAULT_CHUNK_SIZE = 400
 DEFAULT_CHUNK_OVERLAP = 80
-DEFAULT_TOKENIZER_MODEL = "nomic-ai/nomic-embed-text-v1.5"
+DEFAULT_TOKENIZER_MODEL = "words"
 
 
 @dataclass
@@ -29,6 +30,9 @@ class TokenChunk:
 @lru_cache(maxsize=4)
 def _get_tokenizer(model_name: str) -> object | None:
     """Load and cache a HuggingFace tokenizer."""
+    if model_name.lower() in {"", "none", "word", "words", "fallback"}:
+        return None
+
     try:
         from transformers import AutoTokenizer
 
@@ -166,10 +170,11 @@ def split_by_tokens_with_lines(
                 break
             i -= 1
 
-        if overlap_start == cursor:
-            # Guarantee forward progress in degenerate cases.
-            overlap_start = max(chunk_start, cursor - 1)
-        cursor = overlap_start
+        if overlap_start <= chunk_start:
+            # Guarantee forward progress when a one-line chunk already exceeds
+            # the requested overlap.
+            overlap_start = chunk_start + 1
+        cursor = min(overlap_start, total_lines)
 
     return [c for c in chunks if c.text.strip()]
 
@@ -266,7 +271,9 @@ def _fallback_split_by_words(
             if overlap_words >= overlap:
                 break
             i -= 1
-        cursor = overlap_start
+        if overlap_start <= begin:
+            overlap_start = begin + 1
+        cursor = min(overlap_start, len(lines))
 
     return chunks
 

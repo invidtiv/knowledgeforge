@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import http.client
 import tempfile
 import time
 import unittest
@@ -162,6 +163,20 @@ class IngestQueueTests(unittest.TestCase):
             self.assertEqual(project["phase"], "code")
             self.assertEqual(project["markdown_index"], 5)
             self.assertEqual(project["code_index"], 2)
+
+    def test_run_once_via_api_returns_structured_error_on_disconnect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            config = _make_config(Path(tmp_dir), "alpha")
+
+            with mock.patch.object(
+                ingest_queue.urllib.request,
+                "urlopen",
+                side_effect=http.client.RemoteDisconnected("closed"),
+            ):
+                result = ingest_queue.run_once_via_api(config)
+
+            self.assertEqual(result["status"], "api_unavailable")
+            self.assertIn("closed", result["error"])
 
 
 if __name__ == "__main__":

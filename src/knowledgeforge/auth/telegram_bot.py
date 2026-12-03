@@ -32,10 +32,12 @@ class TelegramAuthBot:
         bot_token: str,
         owner_chat_id: str,
         session_store: SessionStore,
+        session_ttl_seconds: int = 1800,
     ):
         self.token = bot_token
         self.owner_chat_id = owner_chat_id
         self.store = session_store
+        self.session_ttl_seconds = session_ttl_seconds
         self._client: httpx.AsyncClient | None = None
         self._offset: int = 0
         self._running = False
@@ -71,12 +73,12 @@ class TelegramAuthBot:
             f"*Path:* `{session.requested_path}`\n"
             f"*Time:* {ts:%Y-%m-%d %H:%M:%S UTC}\n"
             f"*Request ID:* `{session.request_id}`\n"
-            f"*Grant:* 6 hours"
+            f"*Grant:* {_format_ttl(self.session_ttl_seconds)}"
         )
 
         keyboard = {
             "inline_keyboard": [[
-                {"text": "✅ Approve (6h)", "callback_data": f"approve:{session.request_id}"},
+                {"text": f"✅ Approve ({_format_ttl(self.session_ttl_seconds)})", "callback_data": f"approve:{session.request_id}"},
                 {"text": "❌ Deny", "callback_data": f"deny:{session.request_id}"},
             ]]
         }
@@ -120,7 +122,7 @@ class TelegramAuthBot:
             f"*IP:* `{session.client_ip}`\n"
             f"*Request ID:* `{session.request_id}`\n"
             f"*Approved at:* {ts:%H:%M:%S UTC}\n"
-            f"*Expires:* 6 hours"
+            f"*Expires:* {_format_ttl(self.session_ttl_seconds)}"
         )
         await self._edit_message(session.telegram_message_id, text)
 
@@ -293,7 +295,7 @@ class TelegramAuthBot:
             try:
                 session, _token = await self.store.approve(request_id)
                 await self._mark_approved(session)
-                await self._answer_callback(cq_id, "Approved for 6 hours")
+                await self._answer_callback(cq_id, f"Approved for {_format_ttl(self.session_ttl_seconds)}")
             except ValueError as e:
                 await self._answer_callback(cq_id, str(e))
 
@@ -439,3 +441,14 @@ class TelegramAuthBot:
 
 def _trunc(s: str, n: int) -> str:
     return s[:n] + "…" if len(s) > n else s
+
+
+def _format_ttl(seconds: int) -> str:
+    minutes = max(1, int(seconds // 60))
+    if minutes < 60:
+        return f"{minutes}m"
+    hours = minutes // 60
+    remainder = minutes % 60
+    if remainder:
+        return f"{hours}h {remainder}m"
+    return f"{hours}h"

@@ -322,6 +322,53 @@ def list_memory_cards(
 
 
 @mcp.tool()
+def answer_memory_cards(
+    question: str,
+    project: str = "",
+    memory_type: str = "",
+    status: str = "",
+    current_truth_only: bool = False,
+    max_cards: int = 5,
+    scan_limit: int = 0,
+    use_model: bool = True,
+) -> dict:
+    """Review all matching memory cards and synthesize findings.
+
+    This is the deep-memory path for agents that only want a few returned
+    cards but still need the system to consider the wider matching set.
+
+    Returns a structured object with:
+    - answer: synthesized answer text
+    - findings: cited claims with supporting/conflicting card IDs
+    - selected_cards: up to max_cards full memory-card objects with scores
+    - considered_count: how many matching cards were reviewed
+    - scan_limit_reached: whether more cards may exist beyond scan_limit
+
+    Args:
+        question: The question to answer from memory cards
+        project: Optional project filter, case-insensitive
+        memory_type: Optional memory card type filter
+        status: Optional lifecycle status filter
+        current_truth_only: Only consider cards marked current_truth
+        max_cards: Number of full cards to return, capped internally
+        scan_limit: Max matching cards to review before limiting, 0 uses config
+        use_model: If false, use deterministic fallback without model cost
+    """
+    engine = get_engine()
+    response = engine.answer_memory_cards(
+        question=question,
+        project=project or None,
+        memory_type=memory_type or None,
+        status=status or None,
+        current_truth=True if current_truth_only else None,
+        max_cards=max_cards,
+        scan_limit=scan_limit or None,
+        use_model=use_model,
+    )
+    return response.model_dump()
+
+
+@mcp.tool()
 def get_memory_card_audit() -> str:
     """Show structured memory card counts by status/type/project."""
     engine = get_engine()
@@ -441,8 +488,10 @@ def get_project_context(project: str) -> str:
     engine = get_engine()
 
     # Search for project overview content
-    docs = engine.search(query=f"{project} architecture overview", project=project,
-                        collections=[engine.config.docs_collection], n_results=3)
+    docs = None
+    if getattr(engine.config, "documents_enabled", True):
+        docs = engine.search(query=f"{project} architecture overview", project=project,
+                            collections=[engine.config.docs_collection], n_results=3)
     code = engine.search(query=f"{project} main entry point", project=project,
                         collections=[engine.config.code_collection], n_results=3)
     memory = engine.search_memory_cards(query=f"{project} decisions constraints failed attempts", project=project, max_results=5)
@@ -450,10 +499,11 @@ def get_project_context(project: str) -> str:
 
     lines = [f"# Project Context: {project}\n"]
 
-    lines.append("## Documentation")
-    for r in docs.results:
-        source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
-        lines.append(f"- [{source}] {r.content[:200]}")
+    if docs is not None:
+        lines.append("## Documentation")
+        for r in docs.results:
+            source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
+            lines.append(f"- [{source}] {r.content[:200]}")
 
     lines.append("\n## Code")
     for r in code.results:
@@ -686,6 +736,9 @@ def import_ob1_thoughts(
         )
         chunks.append(chunk)
 
+    if not getattr(engine.config, "documents_enabled", True):
+        return f"Skipped {len(chunks)} OB1 thoughts because KnowledgeForge documents are disabled."
+
     engine.store.add(
         collection="documents",
         ids=[c.chunk_id for c in chunks],
@@ -757,6 +810,7 @@ def main():
 
         mcp.settings.host = host
         mcp.settings.port = port
+        mcp.settings.json_response = True
 
         mount_path = os.environ.get("KNOWLEDGEFORGE_MCP_MOUNT_PATH") or None
         mcp.run(transport=transport, mount_path=mount_path)

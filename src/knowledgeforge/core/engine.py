@@ -6,12 +6,17 @@ coordinates the vector store, embedder, parsers, and discovery system.
 """
 
 import time
+import json
 import logging
 import os
+import re
+from collections import Counter
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Optional
+
+import httpx
 
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.embedder import Embedder
@@ -21,7 +26,8 @@ from knowledgeforge.core.store import VectorStore
 from knowledgeforge.core.models import (
     Chunk, Discovery, SearchResult, SearchResponse, IngestResult, ProjectInfo,
     SearchSnippet, SemanticRecord, MemoryCard,
-    ConversationExchange
+    ConversationExchange, MemoryCardAnswer, MemoryCardAnswerSelection,
+    MemoryCardFinding,
 )
 from knowledgeforge.ingestion.obsidian import ObsidianParser
 from knowledgeforge.ingestion.code import CodeParser
@@ -29,6 +35,7 @@ from knowledgeforge.discovery.manager import DiscoveryManager
 from knowledgeforge.discovery.promoter import DiscoveryPromoter
 from knowledgeforge.ingestion.chunker import compute_file_hash
 from knowledgeforge.ingestion.ob1 import OB1Parser
+from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.ingestion.fingerprint import content_fingerprint
 from knowledgeforge.ingestion.enrichment import MetadataEnricher
 
@@ -74,7 +81,7 @@ class KnowledgeForgeEngine:
 
         # Initialize parsers only if paths are configured
         self.obsidian_parser = None
-        if config.obsidian_vault_path:
+        if getattr(config, "documents_enabled", True) and config.obsidian_vault_path:
             self.obsidian_parser = ObsidianParser(config.obsidian_vault_path, config)
 
         self.code_parser = CodeParser(config)
@@ -86,6 +93,15 @@ class KnowledgeForgeEngine:
                 supabase_key=config.ob1_supabase_key,
                 access_key=getattr(config, 'ob1_access_key', ''),
             )
+
+        self.ob1_bridge = None
+        if config.ob1_supabase_url and config.ob1_supabase_key and config.ob1_auto_ingest:
+            self.ob1_bridge = OB1Bridge(
+                supabase_url=config.ob1_supabase_url,
+                supabase_key=config.ob1_supabase_key,
+                access_key=config.ob1_access_key,
+            )
+            logger.info("OB1 auto-ingest bridge initialized")
 
         self.metadata_enricher = None
         enrichment_key = getattr(config, 'enrichment_api_key', None)
@@ -121,9 +137,13 @@ class KnowledgeForgeEngine:
         ]
 
         for collection in collections:
+            if collection == self.config.docs_collection and not self._documents_enabled():
+                continue
             try:
                 keyword_count = self.keyword_index.count(collection)
                 if keyword_count > 0:
+                    continue
+                if self._collection_is_keyword_only(collection):
                     continue
 
                 chroma_count = self.store.count(collection)
@@ -198,8 +218,12 @@ class KnowledgeForgeEngine:
         root = Path(project_path)
         override = self.config.get_project_ingest_override(project_name)
         ignore_patterns = list(self.config.ignore_patterns) + list(override.ignore_patterns)
-        obsidian_exts = set(self.config.obsidian_extensions)
-        code_exts = set(self.config.code_extensions)
+        obsidian_exts = (
+            {ext.lower() for ext in self.config.obsidian_extensions}
+            if self._documents_enabled()
+            else set()
+        )
+        code_exts = {ext.lower() for ext in self.config.code_extensions}
 
         markdown_files: list[str] = []
         code_files: list[str] = []
@@ -234,6 +258,107 @@ class KnowledgeForgeEngine:
             return file_path
         return os.path.relpath(file_path, self.obsidian_parser.vault_path)
 
+    def _project_for_file_path(self, path: Path) -> tuple[str, Path | None]:
+        path_obj = path.expanduser().resolve()
+        selected_name = ""
+        selected_root = None
+
+        for project in self.config.project_paths:
+            project_path = project.get("path", "")
+            if not project_path:
+                continue
+
+            root = Path(project_path).expanduser().resolve()
+            try:
+                path_obj.relative_to(root)
+            except ValueError:
+                continue
+
+            if selected_root is None or len(root.parts) > len(selected_root.parts):
+                selected_name = str(project.get("name") or "")
+                selected_root = root
+
+        return selected_name, selected_root
+
+    def _canonical_project_name(self, project: str | None) -> str | None:
+        if not project:
+            return project
+
+        candidate = str(project).strip()
+        candidate_key = candidate.lower()
+
+        for configured in self.config.project_paths:
+            name = str(configured.get("name") or "")
+            project_path = str(configured.get("path") or "")
+            aliases = {name.lower()}
+            if project_path:
+                aliases.add(Path(project_path).name.lower())
+            if candidate_key in aliases:
+                return name
+
+        return candidate
+
+    @staticmethod
+    def _normalize_project_name(project: str | None) -> str:
+        return str(project or "").strip().casefold()
+
+    def _metadata_matches_project(self, metadata: dict, project: str | None) -> bool:
+        target = self._normalize_project_name(project)
+        if not target:
+            return True
+
+        for key in (
+            "project_normalized",
+            "project",
+            "project_name",
+            "frontmatter_project",
+        ):
+            value = metadata.get(key)
+            if value and self._normalize_project_name(str(value)) == target:
+                return True
+        return False
+
+    @staticmethod
+    def _apply_project_name(file_chunk_list: list[Chunk], project_name: str) -> None:
+        """Tag chunks with their configured project when ingestion has that context."""
+        if not project_name:
+            return
+
+        for chunk in file_chunk_list:
+            chunk.project_name = project_name
+            if not chunk.frontmatter_project:
+                chunk.frontmatter_project = project_name
+
+    def _get_existing_file_hash(self, collection: str, file_path: str) -> str:
+        if self._collection_is_keyword_only(collection):
+            return self.keyword_index.get_file_hash(collection, file_path)
+
+        for metadata_key in ("file_path", "source_file"):
+            result = self.store.get(collection, where={metadata_key: file_path}, limit=1)
+            for meta in result.get("metadatas", []):
+                if not meta:
+                    continue
+                content_hash = meta.get("content_hash") or meta.get("source_file_hash")
+                if content_hash:
+                    return str(content_hash)
+        return ""
+
+    def _collection_is_keyword_only(self, collection: str) -> bool:
+        keyword_only = getattr(self.config, "keyword_only_collections", []) or []
+        return collection in set(keyword_only)
+
+    def _documents_enabled(self) -> bool:
+        return bool(getattr(self.config, "documents_enabled", True))
+
+    def _filter_enabled_collections(self, collections: list[str]) -> list[str]:
+        if self._documents_enabled():
+            return collections
+        return [
+            collection
+            for collection in collections
+            if collection != self.config.docs_collection
+        ]
+
     def _store_chunk_list(
         self,
         collection: str,
@@ -252,6 +377,7 @@ class KnowledgeForgeEngine:
 
         file_path = file_chunk_list[0].file_path
         file_hash = file_chunk_list[0].content_hash
+        keyword_only = self._collection_is_keyword_only(collection)
 
         if existing_hashes and file_path in existing_hashes:
             if existing_hashes[file_path] == file_hash:
@@ -263,15 +389,19 @@ class KnowledgeForgeEngine:
                     duration_seconds=0,
                 )
 
-            self.store.delete_by_file_path(collection, file_path)
+            if not keyword_only:
+                self.store.delete_by_file_path(collection, file_path)
             self.keyword_index.delete_by_file_path(collection, file_path)
 
         contents = [chunk.content for chunk in file_chunk_list]
         ids = [chunk.chunk_id for chunk in file_chunk_list]
         metadatas = [chunk.to_metadata() for chunk in file_chunk_list]
-        embeddings = self._embed_for_ingest(contents)
 
-        self.store.add(collection, ids, contents, embeddings, metadatas)
+        if keyword_only:
+            self.keyword_index.delete_by_file_path(collection, file_path)
+        else:
+            embeddings = self._embed_for_ingest(contents)
+            self.store.add(collection, ids, contents, embeddings, metadatas)
         self.keyword_index.upsert_chunks(collection, ids, contents, metadatas)
 
         if existing_hashes is not None:
@@ -309,6 +439,7 @@ class KnowledgeForgeEngine:
             max_results = n_results
         if min_score is not None:
             min_score_threshold = min_score
+        project = self._canonical_project_name(project)
 
         if collections is None:
             collections = [
@@ -321,9 +452,21 @@ class KnowledgeForgeEngine:
                 self.config.discoveries_collection,
                 self.config.conversations_collection,
             ]
+        collections = self._filter_enabled_collections(collections)
+        if not collections:
+            return SearchResponse(
+                query=query,
+                results=[],
+                total_results=0,
+                search_time_ms=round((time.time() - start_time) * 1000, 2),
+            )
 
-        candidate_count = max(max_results * 4, max_results)
-        query_embedding = self.embedder.embed_query(query)
+        candidate_count = max(max_results * 20, 100) if project else max(max_results * 4, max_results)
+        vector_collections = [
+            col_name for col_name in collections
+            if not self._collection_is_keyword_only(col_name)
+        ]
+        query_embedding = self.embedder.embed_query(query) if vector_collections else None
         merged: dict[str, dict] = {}
 
         vector_jobs = {}
@@ -337,15 +480,16 @@ class KnowledgeForgeEngine:
                     col_name, project, tags, language, category, confirmed_only
                 )
 
-                vector_jobs[
-                    executor.submit(
-                        self.store.query,
-                        collection=col_name,
-                        query_embedding=query_embedding,
-                        n_results=candidate_count,
-                        where=where if where else None,
-                    )
-                ] = col_name
+                if query_embedding is not None and not self._collection_is_keyword_only(col_name):
+                    vector_jobs[
+                        executor.submit(
+                            self.store.query,
+                            collection=col_name,
+                            query_embedding=query_embedding,
+                            n_results=candidate_count,
+                            where=where if where else None,
+                        )
+                    ] = col_name
                 keyword_jobs[
                     executor.submit(
                         self.keyword_index.search,
@@ -415,6 +559,8 @@ class KnowledgeForgeEngine:
         all_results: list[SearchResult] = []
         for item in merged.values():
             metadata = item["metadata"] or {}
+            if project and not self._metadata_matches_project(metadata, project):
+                continue
             status = metadata.get("status", "active")
             if item["collection"] == self.config.memory_cards_collection:
                 if status in {"superseded", "deprecated", "cancelled"}:
@@ -446,7 +592,10 @@ class KnowledgeForgeEngine:
                 if not bool(metadata.get("current_truth", False)):
                     trust_boost *= 0.95
 
-            final_score = ((item["vector_score"] * 0.7) + (item["keyword_score"] * 0.3)) * trust_boost
+            if self._collection_is_keyword_only(item["collection"]) and item["keyword_score"] > 0:
+                final_score = item["keyword_score"] * trust_boost
+            else:
+                final_score = ((item["vector_score"] * 0.7) + (item["keyword_score"] * 0.3)) * trust_boost
             if final_score < min_score_threshold:
                 continue
             all_results.append(
@@ -533,6 +682,9 @@ class KnowledgeForgeEngine:
 
     def _build_where_filter(self, collection, project, tags, language, category, confirmed_only):
         """Build ChromaDB where filter based on parameters and collection type."""
+        # Project matching is applied after retrieval with case-insensitive metadata
+        # checks so legacy mixed-case project values are still included.
+        project = None
         filters = []
         if collection != self.config.memory_cards_collection:
             filters.append({"status": "active"})
@@ -628,6 +780,7 @@ class KnowledgeForgeEngine:
                 self.config.code_collection,
                 self.config.discoveries_collection,
             ]
+        collections = self._filter_enabled_collections(collections)
 
         response = self.search(
             query=query,
@@ -755,6 +908,16 @@ class KnowledgeForgeEngine:
         Returns:
             IngestResult with statistics about the ingestion
         """
+        if not self._documents_enabled():
+            logger.info("Skipping Obsidian vault ingestion because documents are disabled")
+            return IngestResult(
+                files_processed=0,
+                files_skipped=0,
+                chunks_created=0,
+                errors=[],
+                duration_seconds=0
+            )
+
         if not self.obsidian_parser:
             return IngestResult(
                 files_processed=0,
@@ -768,14 +931,16 @@ class KnowledgeForgeEngine:
         collection = self.config.docs_collection
 
         logger.info(f"Starting Obsidian vault ingestion (full_reindex={full_reindex})")
+        keyword_only = self._collection_is_keyword_only(collection)
 
         if full_reindex:
             logger.info(f"Clearing collection '{collection}' for full reindex")
-            self.store.clear_collection(collection)
+            if not keyword_only:
+                self.store.clear_collection(collection)
             self.keyword_index.clear_collection(collection)
             existing_hashes = {}
         else:
-            existing_hashes = self.store.get_file_hashes(collection)
+            existing_hashes = {} if keyword_only else self.store.get_file_hashes(collection)
             logger.info(f"Incremental ingestion: {len(existing_hashes)} files already indexed")
 
         # Stream vault files one-by-one to avoid building all chunks in memory.
@@ -789,7 +954,7 @@ class KnowledgeForgeEngine:
             ]
             for file_name in files:
                 file_path = root_path / file_name
-                if file_path.suffix not in self.config.obsidian_extensions:
+                if file_path.suffix.lower() not in self.config.obsidian_extensions:
                     continue
                 if self.obsidian_parser._should_ignore(file_path):  # noqa: SLF001
                     continue
@@ -832,36 +997,23 @@ class KnowledgeForgeEngine:
                 continue
 
             try:
-                # Delete old chunks for this file
-                if file_path in existing_hashes:
-                    self.store.delete_by_file_path(collection, file_path)
-                    self.keyword_index.delete_by_file_path(collection, file_path)
-
-                # Embed and store new chunks
-                contents = [c.content for c in file_chunk_list]
-                logger.info(
-                    "Vault file %s/%s: embedding %s chunks from %s",
-                    idx,
-                    len(vault_files),
-                    len(file_chunk_list),
-                    file_path,
+                result = self._store_chunk_list(
+                    collection,
+                    file_chunk_list,
+                    existing_hashes=existing_hashes,
                 )
-                embeddings = self._embed_for_ingest(contents)
-                ids = [c.chunk_id for c in file_chunk_list]
-                metadatas = [c.to_metadata() for c in file_chunk_list]
-
-                self.store.add(collection, ids, contents, embeddings, metadatas)
-                self.keyword_index.upsert_chunks(collection, ids, contents, metadatas)
                 logger.info(
                     "Vault file %s/%s: stored %s chunks for %s",
                     idx,
                     len(vault_files),
-                    len(file_chunk_list),
+                    result.chunks_created,
                     file_path,
                 )
 
-                files_processed += 1
-                chunks_created += len(file_chunk_list)
+                files_processed += result.files_processed
+                files_skipped += result.files_skipped
+                chunks_created += result.chunks_created
+                errors.extend(result.errors)
                 logger.debug(f"Indexed {file_path}: {len(file_chunk_list)} chunks")
                 if idx % 25 == 0:
                     logger.info(
@@ -932,8 +1084,8 @@ class KnowledgeForgeEngine:
         code_total = len(code_files)
         state = state or {}
         phase = str(state.get("phase", "markdown"))
-        markdown_index = int(state.get("markdown_index", 0) or 0)
-        code_index = int(state.get("code_index", 0) or 0)
+        markdown_index = min(max(0, int(state.get("markdown_index", 0) or 0)), markdown_total)
+        code_index = min(max(0, int(state.get("code_index", 0) or 0)), code_total)
 
         if not markdown_files and phase == "markdown":
             phase = "code"
@@ -959,7 +1111,8 @@ class KnowledgeForgeEngine:
                 for file_path in markdown_files:
                     stored_path = self._project_markdown_store_path(file_path)
                     try:
-                        self.store.delete_by_file_path(self.config.docs_collection, stored_path)
+                        if not self._collection_is_keyword_only(self.config.docs_collection):
+                            self.store.delete_by_file_path(self.config.docs_collection, stored_path)
                         self.keyword_index.delete_by_file_path(self.config.docs_collection, stored_path)
                     except Exception as exc:
                         errors.append(f"Failed to clear markdown chunks for {stored_path}: {exc}")
@@ -967,8 +1120,8 @@ class KnowledgeForgeEngine:
             existing_doc_hashes: dict[str, str] = {}
             existing_code_hashes: dict[str, str] = {}
         else:
-            existing_doc_hashes = self.store.get_file_hashes(self.config.docs_collection)
-            existing_code_hashes = self.store.get_file_hashes(self.config.code_collection)
+            existing_doc_hashes = None
+            existing_code_hashes = None
 
         def budget_exhausted() -> bool:
             if files_handled == 0:
@@ -1011,10 +1164,16 @@ class KnowledgeForgeEngine:
             try:
                 stored_path = self._project_markdown_store_path(file_path)
                 file_hash = compute_file_hash(file_path)
-                if existing_doc_hashes.get(stored_path) == file_hash:
+                existing_hash = (
+                    existing_doc_hashes.get(stored_path)
+                    if existing_doc_hashes is not None
+                    else self._get_existing_file_hash(self.config.docs_collection, stored_path)
+                )
+                if existing_hash == file_hash:
                     files_skipped += 1
                 else:
                     chunks = self.obsidian_parser.parse_file(file_path) if self.obsidian_parser else []
+                    self._apply_project_name(chunks, project_name)
                     result = self._store_chunk_list(
                         self.config.docs_collection,
                         chunks,
@@ -1049,7 +1208,12 @@ class KnowledgeForgeEngine:
             file_path = code_files[code_index]
             try:
                 file_hash = compute_file_hash(file_path)
-                if existing_code_hashes.get(file_path) == file_hash:
+                existing_hash = (
+                    existing_code_hashes.get(file_path)
+                    if existing_code_hashes is not None
+                    else self._get_existing_file_hash(self.config.code_collection, file_path)
+                )
+                if existing_hash == file_hash:
                     files_skipped += 1
                 else:
                     chunks = self.code_parser.parse_file(file_path, project_name)
@@ -1197,25 +1361,81 @@ class KnowledgeForgeEngine:
         logger.info(f"Code ingestion complete: {result}")
         return result
 
-    def ingest_file(self, file_path: str, collection: str = "auto") -> IngestResult:
+    def ingest_file(
+        self,
+        file_path: str,
+        collection: str = "auto",
+        project_name: str = "",
+    ) -> IngestResult:
         """Ingest a single file. Auto-detect collection based on extension and path.
 
         Args:
             file_path: Absolute path to file
             collection: Collection name or "auto" to auto-detect
+            project_name: Optional configured project name to attach to metadata
 
         Returns:
             IngestResult with statistics
         """
         start = time.time()
         path = Path(file_path)
+        detected_project_name, project_root = self._project_for_file_path(path)
+        if not project_name:
+            project_name = detected_project_name
+        suffix = path.suffix.lower()
+        obsidian_exts = {ext.lower() for ext in self.config.obsidian_extensions}
+        code_exts = {ext.lower() for ext in self.config.code_extensions}
 
         logger.info(f"Ingesting single file: {file_path} (collection={collection})")
 
+        if (
+            not self._documents_enabled()
+            and (collection == self.config.docs_collection or (collection == "auto" and suffix in obsidian_exts))
+        ):
+            logger.info("Skipping document ingest because documents are disabled: %s", file_path)
+            return IngestResult(
+                files_processed=0,
+                files_skipped=1,
+                chunks_created=0,
+                errors=[],
+                duration_seconds=round(time.time() - start, 2),
+            )
+
+        if project_name and project_root:
+            override = self.config.get_project_ingest_override(project_name)
+            ignore_patterns = list(self.config.ignore_patterns) + list(override.ignore_patterns)
+            if self._should_ignore_project_path(path, project_root, ignore_patterns):
+                logger.info(f"Skipping ignored file: {file_path}")
+                return IngestResult(
+                    files_processed=0,
+                    files_skipped=1,
+                    chunks_created=0,
+                    errors=[],
+                    duration_seconds=0
+                )
+            if override.skip_markdown and suffix in obsidian_exts:
+                logger.info(f"Skipping markdown file due to project override: {file_path}")
+                return IngestResult(
+                    files_processed=0,
+                    files_skipped=1,
+                    chunks_created=0,
+                    errors=[],
+                    duration_seconds=0
+                )
+            if override.skip_code and suffix in code_exts:
+                logger.info(f"Skipping code file due to project override: {file_path}")
+                return IngestResult(
+                    files_processed=0,
+                    files_skipped=1,
+                    chunks_created=0,
+                    errors=[],
+                    duration_seconds=0
+                )
+
         if collection == "auto":
-            if path.suffix in self.config.obsidian_extensions:
+            if suffix in obsidian_exts:
                 collection = self.config.docs_collection
-            elif path.suffix in self.config.code_extensions:
+            elif suffix in code_exts:
                 collection = self.config.code_collection
             else:
                 error_msg = f"Unsupported file type: {path.suffix}"
@@ -1239,9 +1459,10 @@ class KnowledgeForgeEngine:
                         duration_seconds=0
                     )
                 chunks = self.obsidian_parser.parse_file(str(path))
+                self._apply_project_name(chunks, project_name)
             else:
-                project_name = path.parent.name
-                chunks = self.code_parser.parse_file(str(path), project_name)
+                code_project_name = project_name or path.parent.name
+                chunks = self.code_parser.parse_file(str(path), code_project_name)
 
             if not chunks:
                 logger.warning(f"No chunks generated for {file_path}")
@@ -1314,6 +1535,7 @@ class KnowledgeForgeEngine:
         Returns:
             Discovery object (newly created or merged with existing)
         """
+        project = self._canonical_project_name(project) or project
         discovery = Discovery(
             content=content,
             context=context,
@@ -1324,7 +1546,13 @@ class KnowledgeForgeEngine:
             source_session=source_session,
             related_files=related_files or []
         )
-        return self.discovery_manager.create(discovery)
+        stored = self.discovery_manager.create(discovery)
+        if self.ob1_bridge and self.ob1_bridge.is_configured():
+            try:
+                self.ob1_bridge.push_discovery_to_ob1(stored)
+            except Exception as exc:
+                logger.warning("OB1 auto-ingest failed for discovery %s: %s", stored.discovery_id[:8], exc)
+        return stored
 
     def get_discoveries(
         self,
@@ -1402,9 +1630,9 @@ class KnowledgeForgeEngine:
         projects = []
 
         # Obsidian vault
-        if self.config.obsidian_vault_path:
-            doc_count = self.store.count(self.config.docs_collection)
-            hashes = self.store.get_file_hashes(self.config.docs_collection)
+        if self._documents_enabled() and self.config.obsidian_vault_path:
+            stats = self.keyword_index.stats(self.config.docs_collection)
+            doc_count = stats["chunk_count"]
             status = "indexed" if doc_count > 0 else "registered"
             projects.append(ProjectInfo(
                 name=Path(self.config.obsidian_vault_path).name,
@@ -1412,7 +1640,7 @@ class KnowledgeForgeEngine:
                 type="obsidian",
                 total_chunks=doc_count,
                 last_indexed="",
-                file_count=len(hashes),
+                file_count=stats["file_count"],
                 status=status,
                 error_count=0,
             ))
@@ -1421,28 +1649,16 @@ class KnowledgeForgeEngine:
         for proj in self.config.project_paths:
             proj_name = proj.get("name", Path(proj["path"]).name)
             try:
-                result = self.store.get(
-                    self.config.code_collection,
-                    where={"project_name": proj_name}
-                )
-                chunk_count = len(result.get("ids", []))
-                file_hashes = {}
+                stats = self.keyword_index.stats(self.config.code_collection, proj_name)
+                chunk_count = stats["chunk_count"]
+                file_count = stats["file_count"]
                 last_indexed = ""
-                for meta in result.get("metadatas", []):
-                    if not meta:
-                        continue
-                    file_path = meta.get("file_path") or meta.get("source_file")
-                    if file_path:
-                        file_hashes[str(file_path)] = True
-                    updated_at = str(meta.get("updated_at", "") or "")
-                    if updated_at and updated_at > last_indexed:
-                        last_indexed = updated_at
                 status = "indexed" if chunk_count > 0 else "registered"
                 error_count = 0
             except Exception as e:
                 logger.warning(f"Failed to get stats for project {proj_name}: {e}")
                 chunk_count = 0
-                file_hashes = {}
+                file_count = 0
                 last_indexed = ""
                 status = "error"
                 error_count = 1
@@ -1453,7 +1669,7 @@ class KnowledgeForgeEngine:
                 type="code",
                 total_chunks=chunk_count,
                 last_indexed=last_indexed,
-                file_count=len(file_hashes),
+                file_count=file_count,
                 status=status,
                 error_count=error_count,
             ))
@@ -1483,8 +1699,7 @@ class KnowledgeForgeEngine:
             "total_chunks": 0,
         }
 
-        for col in [
-            self.config.docs_collection,
+        collections = [
             self.config.code_collection,
             self.config.discoveries_collection,
             self.config.conversations_collection,
@@ -1492,9 +1707,13 @@ class KnowledgeForgeEngine:
             self.config.runbooks_collection,
             self.config.project_overviews_collection,
             self.config.memory_cards_collection,
-        ]:
+        ]
+        if self._documents_enabled():
+            collections.insert(0, self.config.docs_collection)
+
+        for col in collections:
             try:
-                count = self.store.count(col)
+                count = self.keyword_index.count(col)
                 stats["collections"][col] = count
                 stats["total_chunks"] += count
             except Exception as e:
@@ -1503,11 +1722,11 @@ class KnowledgeForgeEngine:
 
         stats["embedding_provider"] = self.embedder._resolved_provider()
         stats["embedding_model"] = self.embedder.model_name
-        stats["embedding_dimension"] = self.embedder.dimension
+        stats["embedding_dimension"] = getattr(self.embedder, "_dimension", None)
         stats["data_dir"] = self.config.data_dir
         stats["memory_registry_path"] = self.config.memory_registry_path
         stats["memory_registry_cards"] = self.memory_registry.count()
-        stats["obsidian_vault_configured"] = bool(self.config.obsidian_vault_path)
+        stats["obsidian_vault_configured"] = self._documents_enabled() and bool(self.config.obsidian_vault_path)
         stats["code_projects_configured"] = len(self.config.project_paths)
 
         logger.debug(f"System stats: {stats}")
@@ -1550,6 +1769,7 @@ class KnowledgeForgeEngine:
 
     def store_memory_card(self, card: MemoryCard) -> MemoryCard:
         """Store an extracted atomic memory card in SQLite, ChromaDB, and FTS."""
+        card.project = self._canonical_project_name(card.project) or card.project
         stored = self.memory_registry.upsert_card(card)
         collection = self.config.memory_cards_collection
         chroma_id = f"memory_{stored.card_id}"
@@ -1575,6 +1795,11 @@ class KnowledgeForgeEngine:
                 metadatas=[metadata],
             )
         self.keyword_index.upsert_chunks(collection, [chroma_id], [content], [metadata])
+        if self.ob1_bridge and self.ob1_bridge.is_configured():
+            try:
+                self.ob1_bridge.push_memory_card_to_ob1(stored)
+            except Exception as exc:
+                logger.warning("OB1 auto-ingest failed for memory card %s: %s", stored.card_id[:8], exc)
         return stored
 
     def list_memory_cards(
@@ -1586,6 +1811,7 @@ class KnowledgeForgeEngine:
         limit: int = 100,
     ) -> list[MemoryCard]:
         """List structured memory cards from the SQLite registry."""
+        project = self._canonical_project_name(project)
         return self.memory_registry.list_cards(
             project=project,
             memory_type=memory_type,
@@ -1638,8 +1864,655 @@ class KnowledgeForgeEngine:
             stored.append(self.store_memory_card(card))
         return stored
 
+    def answer_memory_cards(
+        self,
+        question: str,
+        project: str | None = None,
+        memory_type: str | None = None,
+        status: str | None = None,
+        current_truth: bool | None = None,
+        max_cards: int = 5,
+        scan_limit: int | None = None,
+        use_model: bool = True,
+    ) -> MemoryCardAnswer:
+        """Review all matching memory cards and return a synthesized answer.
+
+        The returned cards are intentionally limited for tool callers, but the
+        findings are generated from the full scanned candidate set.
+        """
+        question = (question or "").strip()
+        max_cards = max(1, min(int(max_cards or 5), 25))
+        configured_scan_limit = int(getattr(self.config, "memory_answer_scan_limit", 1000) or 1000)
+        effective_scan_limit = max(
+            1,
+            min(int(scan_limit or configured_scan_limit), 2000),
+        )
+
+        canonical_project = self._canonical_project_name(project)
+        cards = self.memory_registry.list_cards(
+            project=canonical_project,
+            memory_type=memory_type,
+            status=status,
+            current_truth=current_truth,
+            limit=effective_scan_limit,
+        )
+        scores = self._rank_memory_cards_for_question(question, cards)
+        filters = {
+            "project": canonical_project or "",
+            "memory_type": memory_type or "",
+            "status": status or "",
+            "current_truth": current_truth,
+            "max_cards": max_cards,
+        }
+        coverage = self._memory_card_answer_coverage(cards)
+
+        if not cards:
+            return MemoryCardAnswer(
+                question=question,
+                answer="No matching memory cards were found for the supplied filters.",
+                findings=[],
+                selected_cards=[],
+                considered_count=0,
+                returned_count=0,
+                scan_limit=effective_scan_limit,
+                scan_limit_reached=False,
+                model_status="not_applicable",
+                filters=filters,
+                coverage=coverage,
+            )
+
+        if not use_model:
+            return self._fallback_memory_card_answer(
+                question=question,
+                cards=cards,
+                scores=scores,
+                max_cards=max_cards,
+                scan_limit=effective_scan_limit,
+                model_status="model_disabled",
+                filters=filters,
+                coverage=coverage,
+            )
+
+        model_config = self._memory_answer_model_config()
+        if not model_config:
+            return self._fallback_memory_card_answer(
+                question=question,
+                cards=cards,
+                scores=scores,
+                max_cards=max_cards,
+                scan_limit=effective_scan_limit,
+                model_status="model_unconfigured",
+                filters=filters,
+                coverage=coverage,
+            )
+
+        try:
+            return self._model_memory_card_answer(
+                question=question,
+                cards=cards,
+                scores=scores,
+                max_cards=max_cards,
+                scan_limit=effective_scan_limit,
+                model_config=model_config,
+                filters=filters,
+                coverage=coverage,
+            )
+        except Exception as exc:
+            logger.warning("Memory-card answer model failed: %s", exc)
+            coverage = dict(coverage)
+            coverage["model_error"] = str(exc)[:300]
+            return self._fallback_memory_card_answer(
+                question=question,
+                cards=cards,
+                scores=scores,
+                max_cards=max_cards,
+                scan_limit=effective_scan_limit,
+                model_status="model_error",
+                model_used=str(model_config.get("model", "")),
+                filters=filters,
+                coverage=coverage,
+            )
+
+    def _model_memory_card_answer(
+        self,
+        *,
+        question: str,
+        cards: list[MemoryCard],
+        scores: dict[str, float],
+        max_cards: int,
+        scan_limit: int,
+        model_config: dict[str, str],
+        filters: dict,
+        coverage: dict,
+    ) -> MemoryCardAnswer:
+        batch_size = max(
+            1,
+            min(int(getattr(self.config, "memory_answer_batch_size", 25) or 25), 100),
+        )
+        all_card_ids = {card.card_id for card in cards}
+        batches = [
+            cards[index:index + batch_size]
+            for index in range(0, len(cards), batch_size)
+        ]
+        batch_results: list[dict[str, Any]] = []
+
+        for batch_index, batch in enumerate(batches, start=1):
+            batch_payload = {
+                "question": question,
+                "filters": filters,
+                "batch": batch_index,
+                "batch_count": len(batches),
+                "cards": [
+                    self._memory_card_brief(card, scores.get(card.card_id, 0.0))
+                    for card in batch
+                ],
+            }
+            batch_data = self._call_memory_answer_model(
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a KnowledgeForge memory analyst. Review every supplied "
+                            "memory card in this batch against the user's question. Use only "
+                            "the supplied cards. Return strict JSON with keys: "
+                            "batch_summary, findings, relevant_card_ids. Findings must be "
+                            "objects with claim, confidence, supporting_card_ids, and "
+                            "conflicting_card_ids."
+                        ),
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(batch_payload, ensure_ascii=True),
+                    },
+                ],
+                model_config=model_config,
+            )
+            allowed_batch_ids = {card.card_id for card in batch}
+            batch_results.append(
+                {
+                    "batch": batch_index,
+                    "batch_summary": str(batch_data.get("batch_summary") or "")[:1200],
+                    "findings": [
+                        finding.model_dump()
+                        for finding in self._memory_findings_from_model(
+                            batch_data.get("findings"), allowed_batch_ids
+                        )
+                    ],
+                    "relevant_card_ids": self._memory_selected_ids_from_model(
+                        batch_data, allowed_batch_ids
+                    )[: max_cards * 3],
+                }
+            )
+
+        candidate_ids: list[str] = []
+        for result in batch_results:
+            candidate_ids.extend(result.get("relevant_card_ids", []))
+            for finding in result.get("findings", []):
+                candidate_ids.extend(finding.get("supporting_card_ids", []))
+                candidate_ids.extend(finding.get("conflicting_card_ids", []))
+        candidate_ids = self._unique_valid_ids(candidate_ids, all_card_ids)
+        if not candidate_ids:
+            candidate_ids = [card_id for card_id, _score in self._sorted_memory_scores(scores)]
+
+        candidate_cards = {
+            card.card_id: self._memory_card_brief(card, scores.get(card.card_id, 0.0))
+            for card in cards
+            if card.card_id in set(candidate_ids[: max(max_cards * 6, 20)])
+        }
+        final_payload = {
+            "question": question,
+            "filters": filters,
+            "considered_count": len(cards),
+            "max_cards_to_return": max_cards,
+            "batch_results": batch_results,
+            "candidate_cards_for_selection": list(candidate_cards.values()),
+        }
+        final_data = self._call_memory_answer_model(
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Synthesize a final answer from these batch-level memory-card "
+                        "reviews. Use only supplied findings and card IDs. Return strict "
+                        "JSON with keys: answer, findings, selected_card_ids. Every "
+                        "finding must cite supporting_card_ids, and conflicting_card_ids "
+                        "when applicable. selected_card_ids must contain at most the "
+                        "requested number of card IDs."
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": json.dumps(final_payload, ensure_ascii=True),
+                },
+            ],
+            model_config=model_config,
+        )
+        findings = self._memory_findings_from_model(
+            final_data.get("findings"), all_card_ids
+        )
+        selected_ids = self._memory_selected_ids_from_model(final_data, all_card_ids)
+        if not selected_ids:
+            selected_ids = candidate_ids
+
+        selections = self._build_memory_card_selections(
+            cards=cards,
+            scores=scores,
+            selected_ids=selected_ids,
+            max_cards=max_cards,
+            default_reason="Selected by model synthesis as relevant to the question.",
+        )
+        answer = str(final_data.get("answer") or "").strip()
+        if not answer:
+            answer = self._deterministic_memory_answer_text(
+                cards, selections, "Model returned no answer text."
+            )
+        if not findings:
+            findings = self._fallback_memory_findings(cards, selections)
+
+        coverage = dict(coverage)
+        coverage["model_batches"] = len(batches)
+        coverage["model_batch_size"] = batch_size
+
+        return MemoryCardAnswer(
+            question=question,
+            answer=answer,
+            findings=findings,
+            selected_cards=selections,
+            considered_count=len(cards),
+            returned_count=len(selections),
+            scan_limit=scan_limit,
+            scan_limit_reached=len(cards) >= scan_limit,
+            model_used=str(model_config.get("model", "")),
+            model_status="model_used",
+            filters=filters,
+            coverage=coverage,
+        )
+
+    def _fallback_memory_card_answer(
+        self,
+        *,
+        question: str,
+        cards: list[MemoryCard],
+        scores: dict[str, float],
+        max_cards: int,
+        scan_limit: int,
+        model_status: str,
+        filters: dict,
+        coverage: dict,
+        model_used: str = "",
+    ) -> MemoryCardAnswer:
+        selected_ids = [card_id for card_id, _score in self._sorted_memory_scores(scores)]
+        selections = self._build_memory_card_selections(
+            cards=cards,
+            scores=scores,
+            selected_ids=selected_ids,
+            max_cards=max_cards,
+            default_reason="Selected by deterministic question overlap and recency.",
+        )
+        answer = self._deterministic_memory_answer_text(cards, selections, model_status)
+        findings = self._fallback_memory_findings(cards, selections)
+        return MemoryCardAnswer(
+            question=question,
+            answer=answer,
+            findings=findings,
+            selected_cards=selections,
+            considered_count=len(cards),
+            returned_count=len(selections),
+            scan_limit=scan_limit,
+            scan_limit_reached=len(cards) >= scan_limit,
+            model_used=model_used,
+            model_status=model_status,
+            filters=filters,
+            coverage=coverage,
+        )
+
+    def _memory_answer_model_config(self) -> dict[str, str] | None:
+        provider = str(getattr(self.config, "memory_answer_provider", "auto") or "auto").lower().strip()
+        if provider in {"none", "off", "disabled", "false"}:
+            return None
+
+        explicit_key = (
+            getattr(self.config, "memory_answer_api_key", "")
+            or os.getenv("MEMORY_ANSWER_API_KEY", "")
+        )
+        explicit_base = str(getattr(self.config, "memory_answer_api_base", "") or "").rstrip("/")
+        configured_model = str(getattr(self.config, "memory_answer_model", "") or "").strip()
+
+        if provider == "auto":
+            if explicit_base:
+                provider = "custom"
+            elif getattr(self.config, "openrouter_api_key", "") or os.getenv("OPENROUTER_API_KEY", ""):
+                provider = "openrouter"
+            elif getattr(self.config, "openai_api_key", "") or os.getenv("OPENAI_API_KEY", ""):
+                provider = "openai"
+            elif explicit_key:
+                provider = "openrouter"
+            else:
+                return None
+
+        if provider == "openrouter":
+            api_key = explicit_key or getattr(self.config, "openrouter_api_key", "") or os.getenv("OPENROUTER_API_KEY", "")
+            api_base = explicit_base or "https://openrouter.ai/api/v1"
+            model = configured_model or "openai/gpt-4o-mini"
+        elif provider == "openai":
+            api_key = explicit_key or getattr(self.config, "openai_api_key", "") or os.getenv("OPENAI_API_KEY", "")
+            api_base = explicit_base or "https://api.openai.com/v1"
+            model = (configured_model or "gpt-4o-mini").removeprefix("openai/")
+        elif provider == "custom":
+            api_key = explicit_key
+            api_base = explicit_base
+            model = configured_model
+        else:
+            raise RuntimeError(f"Unsupported memory answer provider: {provider}")
+
+        if not api_key or not api_base or not model:
+            return None
+        return {
+            "provider": provider,
+            "api_key": api_key,
+            "api_base": api_base,
+            "model": model,
+        }
+
+    def _call_memory_answer_model(
+        self,
+        *,
+        messages: list[dict[str, str]],
+        model_config: dict[str, str],
+    ) -> dict:
+        api_base = model_config["api_base"].rstrip("/")
+        payload = {
+            "model": model_config["model"],
+            "messages": messages,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+        }
+        headers = {
+            "Authorization": f"Bearer {model_config['api_key']}",
+            "Content-Type": "application/json",
+        }
+        if model_config.get("provider") == "openrouter":
+            headers["X-Title"] = "KnowledgeForge"
+
+        response = httpx.post(
+            f"{api_base}/chat/completions",
+            headers=headers,
+            json=payload,
+            timeout=90,
+        )
+        if response.status_code >= 400 and "response_format" in payload:
+            payload.pop("response_format", None)
+            response = httpx.post(
+                f"{api_base}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=90,
+            )
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"memory answer model failed: {response.status_code} {response.text[:500]}"
+            )
+
+        data = response.json()
+        raw = data.get("choices", [{}])[0].get("message", {}).get("content", "{}")
+        return self._parse_memory_model_json(raw)
+
+    @staticmethod
+    def _parse_memory_model_json(raw: str) -> dict:
+        text = str(raw or "{}").strip()
+        if text.startswith("```"):
+            text = re.sub(r"^```(?:json)?\s*", "", text)
+            text = re.sub(r"\s*```$", "", text)
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            start = text.find("{")
+            end = text.rfind("}")
+            if start == -1 or end == -1 or end <= start:
+                raise
+            parsed = json.loads(text[start:end + 1])
+        return parsed if isinstance(parsed, dict) else {}
+
+    def _memory_card_brief(self, card: MemoryCard, score: float) -> dict:
+        return {
+            "card_id": card.card_id,
+            "type": card.type,
+            "project": card.project,
+            "title": card.title,
+            "body": card.body[:1200],
+            "why": card.why[:600],
+            "status": card.status,
+            "confidence": card.confidence,
+            "current_truth": card.current_truth,
+            "needs_repo_confirmation": card.needs_repo_confirmation,
+            "source_date": card.source_date,
+            "tags": card.tags,
+            "score": round(score, 4),
+        }
+
+    @staticmethod
+    def _memory_card_answer_coverage(cards: list[MemoryCard]) -> dict:
+        return {
+            "status_counts": dict(Counter(card.status for card in cards)),
+            "type_counts": dict(Counter(card.type for card in cards)),
+            "project_counts": dict(Counter(card.project for card in cards)),
+            "current_truth_count": sum(1 for card in cards if card.current_truth),
+            "needs_repo_confirmation_count": sum(
+                1 for card in cards if card.needs_repo_confirmation
+            ),
+        }
+
+    def _rank_memory_cards_for_question(
+        self,
+        question: str,
+        cards: list[MemoryCard],
+    ) -> dict[str, float]:
+        tokens = self._memory_answer_tokens(question)
+        scores: dict[str, float] = {}
+        total_cards = max(1, len(cards))
+        for index, card in enumerate(cards):
+            recency_score = (total_cards - index) / total_cards
+            if not tokens:
+                scores[card.card_id] = round(recency_score, 4)
+                continue
+
+            weighted_text = " ".join(
+                [
+                    (card.title + " ") * 4,
+                    (" ".join(card.tags) + " ") * 3,
+                    (card.type + " ") * 2,
+                    card.body,
+                    card.why,
+                    card.status,
+                    "current truth" if card.current_truth else "",
+                ]
+            )
+            card_tokens = self._memory_answer_tokens(weighted_text)
+            overlap = len(tokens & card_tokens)
+            density = overlap / max(1, len(tokens))
+            score = density
+            if card.current_truth:
+                score += 0.08
+            if card.confidence == "high":
+                score += 0.04
+            elif card.confidence == "low":
+                score -= 0.02
+            score += recency_score * 0.05
+            scores[card.card_id] = round(max(0.0, score), 4)
+        return scores
+
+    @staticmethod
+    def _memory_answer_tokens(text: str) -> set[str]:
+        stopwords = {
+            "a", "an", "and", "are", "as", "at", "be", "but", "by", "can",
+            "for", "from", "has", "have", "how", "i", "if", "in", "is",
+            "it", "its", "of", "on", "or", "so", "that", "the", "to",
+            "was", "what", "when", "where", "who", "why", "with",
+        }
+        return {
+            token
+            for token in re.findall(r"[a-z0-9][a-z0-9_-]*", str(text).casefold())
+            if token not in stopwords and len(token) > 1
+        }
+
+    @staticmethod
+    def _sorted_memory_scores(scores: dict[str, float]) -> list[tuple[str, float]]:
+        return sorted(scores.items(), key=lambda item: item[1], reverse=True)
+
+    @staticmethod
+    def _unique_valid_ids(ids: list[Any], allowed_ids: set[str]) -> list[str]:
+        selected: list[str] = []
+        seen: set[str] = set()
+        for raw_id in ids:
+            card_id = str(raw_id or "").strip()
+            if not card_id or card_id not in allowed_ids or card_id in seen:
+                continue
+            selected.append(card_id)
+            seen.add(card_id)
+        return selected
+
+    def _memory_selected_ids_from_model(
+        self,
+        data: dict,
+        allowed_ids: set[str],
+    ) -> list[str]:
+        raw_ids: list[Any] = []
+        for key in ("selected_card_ids", "relevant_card_ids", "supporting_card_ids"):
+            value = data.get(key)
+            if isinstance(value, list):
+                raw_ids.extend(value)
+        selected_cards = data.get("selected_cards")
+        if isinstance(selected_cards, list):
+            for item in selected_cards:
+                if isinstance(item, dict):
+                    raw_ids.append(item.get("card_id"))
+                else:
+                    raw_ids.append(item)
+        return self._unique_valid_ids(raw_ids, allowed_ids)
+
+    def _memory_findings_from_model(
+        self,
+        raw_findings: Any,
+        allowed_ids: set[str],
+    ) -> list[MemoryCardFinding]:
+        if not isinstance(raw_findings, list):
+            return []
+        findings: list[MemoryCardFinding] = []
+        for raw in raw_findings:
+            if not isinstance(raw, dict):
+                continue
+            claim = str(raw.get("claim") or "").strip()
+            if not claim:
+                continue
+            confidence = str(raw.get("confidence") or "medium").strip().lower()
+            if confidence not in {"high", "medium", "low"}:
+                confidence = "medium"
+            findings.append(
+                MemoryCardFinding(
+                    claim=claim[:1200],
+                    confidence=confidence,
+                    supporting_card_ids=self._unique_valid_ids(
+                        raw.get("supporting_card_ids") or [], allowed_ids
+                    ),
+                    conflicting_card_ids=self._unique_valid_ids(
+                        raw.get("conflicting_card_ids") or [], allowed_ids
+                    ),
+                )
+            )
+        return findings[:12]
+
+    def _build_memory_card_selections(
+        self,
+        *,
+        cards: list[MemoryCard],
+        scores: dict[str, float],
+        selected_ids: list[str],
+        max_cards: int,
+        default_reason: str,
+    ) -> list[MemoryCardAnswerSelection]:
+        cards_by_id = {card.card_id: card for card in cards}
+        ordered_ids = self._unique_valid_ids(selected_ids, set(cards_by_id))
+        for card_id, _score in self._sorted_memory_scores(scores):
+            if len(ordered_ids) >= max_cards:
+                break
+            if card_id not in ordered_ids:
+                ordered_ids.append(card_id)
+
+        selections: list[MemoryCardAnswerSelection] = []
+        for card_id in ordered_ids[:max_cards]:
+            card = cards_by_id[card_id]
+            selections.append(
+                MemoryCardAnswerSelection(
+                    card=card,
+                    score=round(scores.get(card_id, 0.0), 4),
+                    reason_selected=default_reason,
+                )
+            )
+        return selections
+
+    @staticmethod
+    def _fallback_memory_findings(
+        cards: list[MemoryCard],
+        selections: list[MemoryCardAnswerSelection],
+    ) -> list[MemoryCardFinding]:
+        selected_ids = [selection.card.card_id for selection in selections]
+        findings = [
+            MemoryCardFinding(
+                claim=f"Found {len(cards)} matching memory cards for the supplied filters.",
+                confidence="high",
+                supporting_card_ids=selected_ids[:3],
+            )
+        ]
+        current_truth_count = sum(1 for card in cards if card.current_truth)
+        if current_truth_count:
+            findings.append(
+                MemoryCardFinding(
+                    claim=f"{current_truth_count} matching cards are marked as current truth.",
+                    confidence="medium",
+                    supporting_card_ids=[
+                        card.card_id for card in cards if card.current_truth
+                    ][:3],
+                )
+            )
+        status_counts = Counter(card.status for card in cards)
+        if status_counts:
+            status_text = ", ".join(
+                f"{status}: {count}" for status, count in status_counts.most_common(5)
+            )
+            findings.append(
+                MemoryCardFinding(
+                    claim=f"Lifecycle status mix among matching cards: {status_text}.",
+                    confidence="medium",
+                    supporting_card_ids=selected_ids[:3],
+                )
+            )
+        return findings
+
+    @staticmethod
+    def _deterministic_memory_answer_text(
+        cards: list[MemoryCard],
+        selections: list[MemoryCardAnswerSelection],
+        model_status: str,
+    ) -> str:
+        prefix = {
+            "model_disabled": "Model synthesis was disabled",
+            "model_unconfigured": "No answer model is configured",
+            "model_error": "The configured answer model failed",
+        }.get(model_status, model_status)
+        selected_titles = "; ".join(
+            f"{selection.card.title} ({selection.card.card_id})"
+            for selection in selections[:5]
+        )
+        if selected_titles:
+            return (
+                f"{prefix}; returning deterministic memory-card review. "
+                f"Considered {len(cards)} matching cards and selected: {selected_titles}."
+            )
+        return f"{prefix}; considered {len(cards)} matching cards."
+
     def store_semantic_record(self, record: SemanticRecord) -> SemanticRecord:
         """Store a curated semantic record in the appropriate semantic collection."""
+        record.project = self._canonical_project_name(record.project) or record.project
         collection_map = {
             "fact": self.config.facts_collection,
             "runbook": self.config.runbooks_collection,
@@ -1658,6 +2531,11 @@ class KnowledgeForgeEngine:
             embeddings=[embedding],
             metadatas=[record.to_metadata()]
         )
+        if self.ob1_bridge and self.ob1_bridge.is_configured():
+            try:
+                self.ob1_bridge.push_semantic_record_to_ob1(record)
+            except Exception as exc:
+                logger.warning("OB1 auto-ingest failed for semantic record %s: %s", record.record_id[:8], exc)
         return record
 
     def promote_discovery_to_semantic(self, discovery_id: str, record_type: str, title: str = "") -> SemanticRecord:
@@ -1711,6 +2589,7 @@ class KnowledgeForgeEngine:
         limit: int = 100,
     ) -> list[SemanticRecord]:
         """List semantic records across semantic collections."""
+        project = self._canonical_project_name(project)
         collection_map = {
             "fact": self.config.facts_collection,
             "runbook": self.config.runbooks_collection,
@@ -1721,12 +2600,12 @@ class KnowledgeForgeEngine:
         results: list[SemanticRecord] = []
         for collection in collections:
             where = {"status": status}
-            if project:
-                where = {"$and": [{"status": status}, {"project": project}]}
             data = self.store.get(collection, where=where, limit=limit)
             for i, _ in enumerate(data.get("ids", [])):
                 content = data["documents"][i]
                 metadata = data["metadatas"][i]
+                if project and not self._metadata_matches_project(metadata, project):
+                    continue
                 results.append(SemanticRecord.from_metadata(metadata, content))
         return results
 
@@ -1968,14 +2847,18 @@ class KnowledgeForgeEngine:
 
     def generate_project_overview(self, project: str) -> SemanticRecord:
         """Generate and store a first-pass project overview from indexed knowledge."""
-        docs = self.search(query=f"{project} architecture overview", project=project, collections=[self.config.docs_collection], max_results=3)
+        docs = None
+        if self._documents_enabled():
+            docs = self.search(query=f"{project} architecture overview", project=project, collections=[self.config.docs_collection], max_results=3)
         code = self.search(query=f"{project} main entry point architecture", project=project, collections=[self.config.code_collection], max_results=3)
         discoveries = self.get_discoveries(project=project)[:5]
 
-        lines = [f"Project overview for {project}.", "", "Documentation signals:"]
-        for r in docs.results:
-            source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
-            lines.append(f"- [{source}] {r.content[:180]}")
+        lines = [f"Project overview for {project}."]
+        if docs is not None:
+            lines.append("\nDocumentation signals:")
+            for r in docs.results:
+                source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
+                lines.append(f"- [{source}] {r.content[:180]}")
         lines.append("\nCode signals:")
         for r in code.results:
             source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
