@@ -69,3 +69,60 @@ def test_long_method_repeats_context_without_shifting_source_lines(tmp_path):
     assert all(chunk.content.startswith("class Long:\n") for chunk in methods)
     assert methods[0].start_line == 2
     assert all(a.start_line < b.start_line for a, b in zip(methods, methods[1:]))
+
+
+def test_csharp_methods_in_block_and_file_scoped_namespaces(tmp_path):
+    parser = CodeParser(KnowledgeForgeConfig(data_dir=str(tmp_path)))
+    block = tmp_path / "Block.cs"
+    block.write_text("""
+namespace Example {
+    class Runner { public async Task Run() { await Task.Yield(); } }
+    struct Worker { public void Work() {} }
+    record State(int Count) { private int Next() => Count + 1; }
+    interface IWorker { void Stop(); }
+}
+""")
+    scoped = tmp_path / "Scoped.cs"
+    scoped.write_text("namespace Example; class Outer { class Inner { void Read() {} } }")
+    chunks = [*parser.parse_file(str(block), "example"), *parser.parse_file(str(scoped), "example")]
+    methods = {chunk.symbol_name: chunk for chunk in chunks if chunk.chunk_type == "method"}
+    assert set(methods) == {"Runner.Run", "Worker.Work", "State.Next", "IWorker.Stop", "Outer.Inner.Read"}
+    assert methods["Runner.Run"].content.startswith("class Runner\n")
+    assert methods["Outer.Inner.Read"].content.startswith("class Outer.Inner\n")
+    assert methods["Runner.Run"].start_line == 3
+
+
+def test_kotlin_members_and_top_level_functions(tmp_path):
+    path = tmp_path / "Runner.kt"
+    path.write_text("""package example
+class Runner {
+    suspend fun run(): Int = 1
+    companion object {
+        fun create() = Runner()
+    }
+    object Inner {
+        fun read() = 2
+    }
+}
+object Singleton {
+    fun call() {}
+}
+fun top() = 3
+""")
+    chunks = CodeParser(KnowledgeForgeConfig(data_dir=str(tmp_path))).parse_file(str(path), "example")
+    methods = {chunk.symbol_name: chunk for chunk in chunks if chunk.chunk_type == "method"}
+    assert set(methods) == {"Runner.run", "Runner.Companion.create", "Runner.Inner.read", "Singleton.call"}
+    assert methods["Runner.run"].content.startswith("class Runner\nsuspend fun run()")
+    assert methods["Runner.run"].start_line == 3
+    assert next(chunk for chunk in chunks if chunk.symbol_name == "top").chunk_type == "function"
+
+
+def test_managed_test_paths_are_excluded(tmp_path):
+    from knowledgeforge.ingestion.path_rules import is_excluded_code_test
+
+    patterns = KnowledgeForgeConfig(data_dir=str(tmp_path)).code_test_patterns
+    for name in ("tests/Foo.cs", "src/App.Tests/Foo.cs", "app/src/test/Foo.kt",
+                 "app/src/androidTest/Foo.kt"):
+        assert is_excluded_code_test(tmp_path / name, tmp_path, patterns)
+    for name in ("src/App/Foo.cs", "src/Contest/Foo.cs", "app/src/main/Foo.kt"):
+        assert not is_excluded_code_test(tmp_path / name, tmp_path, patterns)

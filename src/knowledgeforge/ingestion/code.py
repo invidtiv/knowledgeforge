@@ -43,6 +43,8 @@ LANGUAGE_MAP = {
     ".hpp": "cpp",
     ".sh": "bash",
     ".bash": "bash",
+    ".cs": "csharp",
+    ".kt": "kotlin",
 }
 
 # Tree-sitter language module mapping
@@ -55,7 +57,15 @@ TREE_SITTER_MODULES = {
     "c": "tree_sitter_c",
     "cpp": "tree_sitter_cpp",
     "bash": "tree_sitter_bash",
+    "csharp": "tree_sitter_c_sharp",
+    "kotlin": "tree_sitter_kotlin",
 }
+
+MANAGED_TYPE_NODES = {
+    "class_declaration", "struct_declaration", "record_declaration",
+    "interface_declaration", "object_declaration",
+}
+
 
 # Non-tree-sitter file types (use heuristic parsing)
 HEURISTIC_EXTENSIONS = {".yaml", ".yml", ".toml", ".json", ".sql"}
@@ -270,7 +280,7 @@ class CodeParser:
         dependencies = self._extract_imports(content, language)
 
         chunk_index = 0
-        for node in root.children:
+        for node in self._module_declarations(root, language):
             if node.type in {"export_statement", "decorated_definition"}:
                 declaration = node.child_by_field_name("declaration") or node.child_by_field_name("definition")
                 if declaration is not None and declaration.type in {"class_declaration", "class_definition"}:
@@ -339,7 +349,7 @@ class CodeParser:
                 "class_specifier",
                 "struct_item",
                 "impl_item",
-            ]:
+            ] or (language in {"csharp", "kotlin"} and node_type in MANAGED_TYPE_NODES):
                 name_field = "type" if node_type == "impl_item" else "name"
                 class_name = self._field_text(node, name_field, source_bytes) or self._get_node_name(node, source_bytes)
                 if not class_name:
@@ -384,7 +394,7 @@ class CodeParser:
                     )
                     chunk_index += 1
 
-                for owner, child, declaration in self._class_methods(node, class_name, source_bytes):
+                for owner, child, declaration in self._class_methods(node, class_name, source_bytes, language):
                     method_name = self._field_text(child, "name", source_bytes)
                     if not method_name:
                         continue
@@ -454,25 +464,46 @@ class CodeParser:
 
         return chunks
 
+    def _module_declarations(self, root, language):
+        for node in root.children:
+            if language == "csharp" and node.type == "namespace_declaration":
+                body = node.child_by_field_name("body")
+                if body is not None:
+                    yield from self._module_declarations(body, language)
+            else:
+                yield node
+
     @staticmethod
     def _field_text(node, field: str, source_bytes: bytes) -> str:
         value = node.child_by_field_name(field)
         return source_bytes[value.start_byte:value.end_byte].decode(errors="replace") if value is not None else ""
 
-    def _class_methods(self, node, owner: str, source_bytes: bytes):
+    def _class_methods(self, node, owner: str, source_bytes: bytes, language: str):
         body = node.child_by_field_name("body")
+        if body is None and language == "kotlin":
+            body = next((child for child in node.named_children if child.type == "class_body"), None)
+        method_types = {"function_definition", "method_definition", "function_item"}
+        nested_types = {"class_definition"}
+        if language == "csharp":
+            method_types.update(("method_declaration", "constructor_declaration"))
+            nested_types.update(MANAGED_TYPE_NODES)
+        elif language == "kotlin":
+            method_types.add("function_declaration")
+            nested_types.update(MANAGED_TYPE_NODES | {"companion_object"})
         for declaration in (body if body is not None else node).named_children:
             child = declaration
             if declaration.type == "decorated_definition":
                 child = declaration.child_by_field_name("definition")
                 if child is None:
                     continue
-            if child.type in {"function_definition", "method_definition", "function_item"}:
+            if child.type in method_types:
                 yield owner, child, declaration
-            elif child.type == "class_definition":
+            elif child.type in nested_types:
                 name = self._field_text(child, "name", source_bytes)
+                if child.type == "companion_object" and not name:
+                    name = "Companion"
                 if name:
-                    yield from self._class_methods(child, f"{owner}.{name}", source_bytes)
+                    yield from self._class_methods(child, f"{owner}.{name}", source_bytes, language)
 
     def _parse_heuristic(
         self, file_path: str, content: str, project_name: str, file_hash: str
