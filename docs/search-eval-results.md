@@ -281,3 +281,29 @@ The warm probes were both below 2 s. The measured cold-versus-warm gap is
 in the portion outside embedding. Per-leg timing was unnecessary for this
 sample and the specific cold cost has not been measured. Live M2 deployment
 and the keyword backfill await approval.
+
+### M2 deployed (2026-12-03)
+
+Main fast-forwarded to `59c696b`, with rollback tag
+`pre-search-quality-m2` at `7ead921`. The fresh SQLite backup is
+`~/.local/share/knowledgeforge/backups/20261203-pre-m2-backfill/keyword_index.sqlite3`.
+Its immutable integrity check returned `ok`; SHA-256 is
+`dea1c6a2040561a894a27de269d41864b3932eef599342dc92c3cb8cfcc188d2`.
+
+The live dry run found 566 missing discoveries, five facts, two runbooks,
+193 conversations and zero orphans. Backfill ran with no other store
+holders. The second dry run reported zero changes; all seven enabled
+collections showed parity `ok` and REST health was `ok`. The watchdog and
+ingest timers, watcher, REST and MCP were stopped and restored. The gateway
+stayed running. Stop through verification took 108.2 s.
+
+MCP stored and immediately found a temporary test discovery. REST rejection
+removed its ID from both stores, verified by read-only SQLite checks.
+`remote-play TURN coturn relay` returned remote-play discoveries at ranks
+two and three. API, MCP and watcher journals contained zero tracebacks and
+zero keyword failures since restart.
+
+The first two live post-M2 searches returned results with zero leg errors.
+Engine p50/p90 was 0.624/6.199 s and embedding p50/p90 was 0.412/0.858 s.
+These are one MCP and one REST probe, in that order. The post-M1 repeat
+samples above remain the available warm comparison.

@@ -134,7 +134,7 @@ To do
 - [x] Replace the bootstrap rule with reconciliation: compare id sets per collection, upsert missing rows, delete orphans.
 - [x] CLI `knowledgeforge index reconcile [--dry-run] [--collection X]`. Run automatically at start-up for the small collections only (discoveries, facts, runbooks, project_overviews, memory_cards).
 - [x] `get_stats()` returns vector count, keyword count and `parity` per collection; `/api/v1/health` reports `degraded` when any collection drifts by more than 1%.
-- [ ] One-time backfill on the live index (expected: 560 discoveries, 5 facts, 2 runbooks, about 190 conversation chunks).
+- [x] One-time backfill on the live index (expected: 560 discoveries, 5 facts, 2 runbooks, about 190 conversation chunks).
 - [x] Tests: store, update and reject a discovery and a semantic record; assert keyword search follows each step.
 
 Acceptance criteria

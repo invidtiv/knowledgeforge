@@ -221,7 +221,7 @@ clients on the same surface retrieve the same reference.
 `collection_parity` with vector count, keyword count, parity status and drift
 fraction for each enabled collection. A keyword-only collection has no
 vector count. Health reports `degraded` above 1% count drift. Both probes
-read persisted Chroma metadata without opening vector segments.
+read persisted Chroma 1.4.1 SQLite metadata without opening vector segments.
 
 ```bash
 knowledgeforge index reconcile --dry-run
