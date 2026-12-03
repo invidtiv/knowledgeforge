@@ -15,6 +15,7 @@ from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler, FileModifiedEvent, FileCreatedEvent, FileDeletedEvent, FileMovedEvent
 
 from knowledgeforge.config import KnowledgeForgeConfig
+from knowledgeforge.ingestion.path_rules import should_ignore_project_path
 
 logger = logging.getLogger(__name__)
 
@@ -76,39 +77,17 @@ class LightweightWatcher:
 
         return selected_name, selected_root
 
-    @staticmethod
-    def _matches_project_pattern(path: Path, project_root: Path, pattern: str) -> bool:
-        normalized = str(pattern).strip().replace("\\", "/").strip("/")
-        if not normalized:
-            return False
-
-        try:
-            rel_path = path.relative_to(project_root)
-        except ValueError:
-            rel_path = path
-
-        rel_norm = str(rel_path).replace(os.sep, "/")
-        rel_parts = {part for part in rel_path.parts if part}
-
-        if "/" in normalized:
-            return rel_norm == normalized or rel_norm.startswith(f"{normalized}/")
-
-        return normalized == path.name or normalized in rel_parts
-
     def _should_ignore(self, path: str) -> bool:
-        """Check if path matches ignore patterns."""
-        for pattern in self.config.ignore_patterns:
-            if pattern in path:
-                return True
-
+        """Check project-relative ignore components and ingest overrides."""
+        path_obj = Path(path).expanduser().resolve()
         project_name, project_root = self._project_for_path(path)
+        root = project_root or Path(self.config.obsidian_vault_path or path_obj.anchor).expanduser().resolve()
+        if should_ignore_project_path(path_obj, root, self.config.ignore_patterns):
+            return True
+
         if project_name and project_root:
             override = self.config.get_project_ingest_override(project_name)
-            path_obj = Path(path).expanduser().resolve()
-            if any(
-                self._matches_project_pattern(path_obj, project_root, pattern)
-                for pattern in override.ignore_patterns
-            ):
+            if should_ignore_project_path(path_obj, project_root, override.ignore_patterns):
                 return True
 
             ext = path_obj.suffix.lower()

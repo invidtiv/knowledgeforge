@@ -35,6 +35,7 @@ from knowledgeforge.core.models import (
     ConversationExchange, MemoryCardAnswer, MemoryCardAnswerSelection,
     MemoryCardFinding,
 )
+from knowledgeforge.ingestion.path_rules import should_ignore_project_path
 from knowledgeforge.ingestion.obsidian import ObsidianParser
 from knowledgeforge.ingestion.code import CodeParser
 from knowledgeforge.discovery.manager import DiscoveryManager
@@ -236,29 +237,7 @@ class KnowledgeForgeEngine:
         ignore_patterns: list[str],
     ) -> bool:
         """Check whether a project-relative path should be excluded from ingest."""
-        try:
-            rel_path = path.relative_to(project_root)
-        except ValueError:
-            rel_path = path
-
-        rel_norm = str(rel_path).replace(os.sep, "/")
-        rel_parts = {part for part in rel_path.parts if part}
-        name = path.name
-
-        for pattern in ignore_patterns:
-            normalized = str(pattern).strip().replace("\\", "/").strip("/")
-            if not normalized:
-                continue
-
-            if "/" in normalized:
-                if rel_norm == normalized or rel_norm.startswith(f"{normalized}/"):
-                    return True
-                continue
-
-            if normalized == name or normalized in rel_parts:
-                return True
-
-        return False
+        return should_ignore_project_path(path, project_root, ignore_patterns)
 
     def _scan_project_files(self, project_path: str, project_name: str) -> dict[str, list[str]]:
         """Scan a project once and return sorted markdown/code file lists."""

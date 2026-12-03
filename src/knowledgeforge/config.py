@@ -171,7 +171,7 @@ class KnowledgeForgeConfig(BaseSettings):
     ])
     ignore_patterns: list[str] = Field(default_factory=lambda: [
         "node_modules", ".git", "__pycache__", ".obsidian",
-        "venv", ".venv", "dist", "build", ".next", ".trash"
+        "venv", ".venv", "dist", "build", ".next", ".trash", ".cache"
     ])
     project_ingest_overrides: dict[str, ProjectIngestOverride] = Field(default_factory=dict)
 
