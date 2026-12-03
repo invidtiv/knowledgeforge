@@ -985,3 +985,34 @@ The private audit directory contains `m4b-repair-trial.py`, the before
 and after inventories, `m4b-repair-text-proof.json`,
 `m4b-repair-after.json`, `m4b-repaired-ranked.json` and
 `m4b-repair-ranking-diff.json`. The live repair remains held.
+
+### M3 repair deployed (2026-12-03)
+
+Live `master` fast-forwarded to `09944d8`, with rollback tag
+`pre-search-quality-repair` at `72a51b1`. Both attempts matched the
+63 dry-run IDs and document hashes, repaired all 63, and passed the
+full offline inventory. The first attempt restored its backup because
+the verifier asserted a fixed project count of 90. Live had one
+additional project value, `ci.local active directory`, and the assertion
+stopped before testing any filter. The corrected verifier exercised
+all 91 live project values on the restored API, with fallback on
+exactly the ten known broken filters, before the retry.
+
+The retry took 67 seconds from stopping the API to readiness.
+The Chroma backups are
+`~/.local/share/knowledgeforge/backups/20261203-pre-vector-repair/`
+and `~/.local/share/knowledgeforge/backups/20261203-pre-vector-repair-2/`.
+The retry uses the second backup for rollback. Both manifests verified,
+and the keyword and registry hashes stayed unchanged across the
+offline operation. MCP stayed running. API PID 3352708 remained the
+sole holder after restart. Health, seven parities and the journals
+were clean.
+
+All 91 filtered searches (rows 671–761) had zero vector errors and
+no fallback markers. The Supabase Admin sentinel returned cosine
+0.763 (row 762). An unfiltered search and a fill-map search each
+returned six results (rows 763–764). Exclude the prior restored-state
+preflight rows 486–670 and these repair probes from the real-agent
+watch. The fallback stays available for future errors. The repaired
+baseline scratch trace found zero floor-rejected all-term candidates
+across the 77 fixture queries with at least five terms.
