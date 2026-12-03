@@ -206,3 +206,78 @@ contains only the two first post-restart probes.
 The machine AGENTS.md has no KnowledgeForge service rows. The deploy entry
 is in the operational changelog and the service-registry gap is left for
 Phase 5g.
+
+## M2 — keyword index parity
+
+The eval corpus was reset, cutoff-pruned and checked with
+`knowledgeforge index reconcile --dry-run` before the write run. The
+backfill added 559 discovery rows, five facts, two runbooks and 193
+conversation rows. There were no orphans in the frozen corpus. A second dry
+run reported zero missing IDs and zero orphans in every enabled collection.
+
+The scratch REST API reported `health: ok` and matching vector and keyword
+counts for code (8,026), conversations (24,446), discoveries (560), facts (6),
+runbooks (3), project overviews (0) and memory cards (2,068). The existing
+`collections` response field retains keyword counts.
+`collection_parity` supplies both counts and the drift fraction.
+
+Set `KNOWLEDGEFORGE_CONFIG` to an explicit eval YAML before running the
+reconcile commands. The private audit directory contains `m2-corpus.yaml`,
+which points all three store paths at the disposable corpus. The worktree
+root config targets the live directory, and setting only
+`KNOWLEDGEFORGE_DATA_DIR` does not override its explicit YAML value.
+
+```bash
+export PYTHONPATH="$PWD/src"
+export KNOWLEDGEFORGE_SECRETS_FILE=/dev/null
+python=/home/bsdev/knowledgeforge/.venv/bin/python
+audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
+export KNOWLEDGEFORGE_CONFIG="$audit/m2-corpus.yaml"
+"$python" scripts/search_eval/corpus.py reset
+"$python" -m knowledgeforge.interfaces.cli index reconcile --dry-run
+"$python" -m knowledgeforge.interfaces.cli index reconcile
+"$python" -m knowledgeforge.interfaces.cli index reconcile --dry-run
+"$python" scripts/search_eval/run_eval.py --cache "$audit/embedding-cache.json" --output "$audit/m2-review.json"
+```
+
+| Measure | M0 baseline | M1 | M2 |
+|---|---:|---:|---:|
+| On-topic@5 (n=21) | 0.381 | 0.381 | 0.543 |
+| Identifier recall@6 (n=28) | 13/28 | 13/28 | 27/28 |
+| Fact/runbook in top 3 (n=26) | 19/26 | 19/26 | 17/26 |
+| Gold MRR@6 | 0.273 | 0.273 | 0.661 |
+| Gold recall@3 | 0.267 | 0.267 | 0.607 |
+| Gold recall@6 | 0.347 | 0.347 | 0.787 |
+| Graded nDCG@6 | 0.342 | 0.342 | 0.624 |
+| Queries with fewer than six raw results | 1 | 1 | 1 |
+| Cached search seconds p50 / p90 | 0.554 / 1.028 | 0.606 / 0.949 | 0.525 / 0.863 |
+| Cached embedding microseconds p50 / p90 | 1.92 / 2.87 | 1.69 / 2.30 | 2.06 / 2.93 |
+
+The ranking formula is unchanged. The parity fix gives the existing keyword
+leg 559 more eligible discovery entries in this corpus. The full suite
+passed 91 tests, including discovery create, merge, content update,
+confirmation, promotion and rejection, semantic replacement and archival,
+dry-run reconciliation, startup scope, and REST health transitions.
+
+The discovery merge now updates metadata without resending unchanged
+documents. Chroma attempted to use its default embedding model when sent an
+unchanged document without an embedding, which could prevent deduplication
+in collections with a different embedding dimension. Discovery promotion
+uses the existing manager lookup before adding its keyword row.
+
+### Live telemetry on the existing M1 deployment
+
+Four searches since deployment returned results with zero errors for every
+leg and collection. Overall engine p50/p90 was 1.231/10.026 s and embedding
+p50/p90 was 0.559/0.918 s using nearest-rank percentiles. This sample consists
+of two pairs of the same controlled queries.
+
+| Process | First search after restart | First embedding | Repeat search | Repeat embedding |
+|---|---:|---:|---:|---:|
+| REST | 10.026 s | 0.617 s | 1.231 s | 0.918 s |
+| MCP HTTP | 3.686 s | 0.559 s | 1.112 s | 0.515 s |
+
+The warm probes were both below 2 s. The measured cold-versus-warm gap is
+in the portion outside embedding. Per-leg timing was unnecessary for this
+sample and the specific cold cost has not been measured. Live M2 deployment
+and the keyword backfill await approval.

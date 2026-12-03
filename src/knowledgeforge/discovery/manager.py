@@ -15,6 +15,7 @@ from typing import Optional, List
 from datetime import datetime, timezone
 
 from knowledgeforge.core.store import VectorStore
+from knowledgeforge.core.keyword_index import KeywordIndex
 from knowledgeforge.core.embedder import Embedder
 from knowledgeforge.core.models import Discovery
 from knowledgeforge.config import KnowledgeForgeConfig
@@ -25,7 +26,8 @@ logger = logging.getLogger(__name__)
 class DiscoveryManager:
     """Manages the discovery lifecycle: create, search, confirm, reject, promote."""
 
-    def __init__(self, store: VectorStore, embedder: Embedder, config: KnowledgeForgeConfig):
+    def __init__(self, store: VectorStore, embedder: Embedder, config: KnowledgeForgeConfig,
+                 keyword_index: KeywordIndex):
         """Initialize discovery manager.
 
         Args:
@@ -36,8 +38,14 @@ class DiscoveryManager:
         self.store = store
         self.embedder = embedder
         self.config = config
+        self.keyword_index = keyword_index
         self.collection = config.discoveries_collection  # "discoveries"
         logger.debug(f"DiscoveryManager initialized with collection '{self.collection}'")
+
+    def _sync_keyword(self, chunk_id: str, discovery: Discovery) -> None:
+        self.keyword_index.upsert_chunks(
+            self.collection, [chunk_id], [discovery.content], [discovery.to_metadata()]
+        )
 
     def create(self, discovery: Discovery) -> Discovery:
         """Embed and store a new discovery.
@@ -65,6 +73,7 @@ class DiscoveryManager:
         embedding = self.embedder.embed_query(discovery.content)
 
         # Step 2: Search for similar existing discoveries (only if collection not empty)
+        merged = None
         count = self.store.count(self.collection)
         if count > 0:
             try:
@@ -99,15 +108,18 @@ class DiscoveryManager:
                         self.store.update(
                             collection=self.collection,
                             ids=[existing_id],
-                            documents=[existing_discovery.content],
                             metadatas=[existing_discovery.to_metadata()]
                         )
 
                         logger.info(f"Merged context into existing discovery: {existing_discovery.discovery_id[:8]}...")
-                        return existing_discovery
+                        merged = (existing_id, existing_discovery)
 
             except Exception as e:
                 logger.warning(f"Failed to check for duplicates: {e}. Creating new discovery anyway.")
+
+        if merged is not None:
+            self._sync_keyword(*merged)
+            return merged[1]
 
         # Step 3: No duplicate found, store as new discovery
         discovery_id = discovery.discovery_id
@@ -123,6 +135,7 @@ class DiscoveryManager:
             metadatas=[discovery.to_metadata()]
         )
 
+        self._sync_keyword(chroma_id, discovery)
         logger.info(f"Created new discovery: {discovery_id[:8]}... (category={discovery.category}, severity={discovery.severity})")
         return discovery
 
@@ -265,6 +278,7 @@ class DiscoveryManager:
             metadatas=[discovery.to_metadata()]
         )
 
+        self._sync_keyword(chroma_id, discovery)
         logger.info(f"Confirmed discovery: {discovery_id[:8]}...")
         return discovery
 
@@ -285,18 +299,18 @@ class DiscoveryManager:
 
         # Verify discovery exists first
         discovery = self.get(discovery_id)
+        chroma_id = f"discovery_{discovery_id}"
         if not discovery:
+            self.keyword_index.delete_by_ids(self.collection, [chroma_id])
             logger.warning(f"Cannot reject discovery that doesn't exist: {discovery_id}")
             return False
-
-        # Delete using the ChromaDB ID
-        chroma_id = f"discovery_{discovery_id}"
 
         try:
             self.store.delete(
                 collection=self.collection,
                 ids=[chroma_id]
             )
+            self.keyword_index.delete_by_ids(self.collection, [chroma_id])
             logger.info(f"Rejected (deleted) discovery: {discovery_id[:8]}...")
             return True
 
@@ -365,6 +379,7 @@ class DiscoveryManager:
                 metadatas=[discovery.to_metadata()]
             )
 
+        self._sync_keyword(chroma_id, discovery)
         logger.info(f"Updated discovery: {discovery_id[:8]}...")
         return discovery
 

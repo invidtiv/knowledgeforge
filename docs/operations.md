@@ -214,3 +214,25 @@ and the search can still return results. A context follow-up matches a
 returned reference on the same surface within 10 minutes and is attributed
 to the most recent matching search. The rate is an estimate when concurrent
 clients on the same surface retrieve the same reference.
+
+### Keyword and vector index parity
+
+`/api/v1/stats` retains its existing keyword counts and adds
+`collection_parity` with vector count, keyword count, parity status and drift
+fraction for each enabled collection. A keyword-only collection has no
+vector count. Health reports `degraded` above 1% count drift. Both probes
+read persisted Chroma metadata without opening vector segments.
+
+```bash
+knowledgeforge index reconcile --dry-run
+knowledgeforge index reconcile --dry-run --collection discoveries
+knowledgeforge index reconcile
+```
+
+The dry run compares IDs without changing index rows. The write command
+copies missing rows to the keyword index and removes orphan keyword IDs.
+Vector data is the source of truth. Back up the keyword database before a
+live reconcile and run the backfill while indexing and agent writes are
+quiesced. Engine startup reconciles the small note collections
+automatically. Code and conversation reconciliation use the explicit
+command. Disabled and keyword-only collections are excluded from repair.

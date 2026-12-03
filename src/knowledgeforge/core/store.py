@@ -11,6 +11,9 @@ This module provides a clean interface to ChromaDB with:
 
 import logging
 import os
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 import threading
 from typing import Optional
 
@@ -340,6 +343,34 @@ class VectorStore:
             logger.error(f"Failed to count collection '{collection}': {e}")
             self._broken_collections.add(collection)
             return -1
+
+    def _metadata_inventory(self, sql: str, params: tuple) -> list[tuple]:
+        """Read persisted metadata without opening an HNSW segment."""
+        path = Path(self.persist_dir).resolve() / "chroma.sqlite3"
+        if not path.exists():
+            return []
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)) as db:
+            return db.execute(sql, params).fetchall()
+
+    def collection_counts(self) -> dict[str, int]:
+        """Count vector records through persisted metadata, safe for health probes."""
+        return dict(self._metadata_inventory("""
+            SELECT c.name, COUNT(e.id)
+            FROM collections c
+            LEFT JOIN segments s ON s.collection = c.id AND s.scope = 'METADATA'
+            LEFT JOIN embeddings e ON e.segment_id = s.id
+            GROUP BY c.name
+        """, ()))
+
+    def collection_ids(self, collection: str) -> set[str]:
+        """Read the IDs in one vector collection without loading documents."""
+        return {row[0] for row in self._metadata_inventory("""
+            SELECT e.embedding_id
+            FROM collections c
+            JOIN segments s ON s.collection = c.id AND s.scope = 'METADATA'
+            JOIN embeddings e ON e.segment_id = s.id
+            WHERE c.name = ?
+        """, (collection,))}
 
     def existing_ids(self, collection: str, ids: list[str]) -> set[str]:
         """Return which candidate IDs already exist in a collection.

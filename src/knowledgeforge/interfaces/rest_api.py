@@ -763,27 +763,17 @@ async def get_stats():
 @app.get("/health")
 @app.get("/api/v1/health")
 async def health():
-    """
-    Lightweight health check endpoint.
-
-    Returns:
-    - status: "ok" if the API process is alive and engine is initialised
-    - uptime_seconds: Server uptime in seconds
-
-    NOTE: This intentionally does NOT call get_stats() or touch ChromaDB
-    collections because ChromaDB's Rust backend can SIGSEGV on .count()
-    when the database is in a bad state, which kills the entire API process.
-    Use /api/v1/stats for full collection statistics.
-    """
+    """Report process health and index drift without loading vector segments."""
     uptime = time.time() - _start_time
     try:
-        engine = get_engine()
-        engine_ok = engine is not None
-    except Exception:
-        engine_ok = False
+        parity = get_engine().get_index_parity()
+        degraded = any(details["drift_fraction"] > 0.01 for details in parity.values())
+    except Exception as exc:
+        logger.warning("Index health check failed: %s", exc)
+        degraded = True
     return {
-        "status": "ok" if engine_ok else "degraded",
-        "uptime_seconds": round(uptime, 2)
+        "status": "degraded" if degraded else "ok",
+        "uptime_seconds": round(uptime, 2),
     }
 
 

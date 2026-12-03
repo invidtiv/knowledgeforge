@@ -125,15 +125,17 @@ Root cause
 - [engine.py:126](../src/knowledgeforge/core/engine.py) `_bootstrap_keyword_index()` skips any collection whose keyword count is above zero, so one row hides 560 missing ones.
 - `get_stats()` reports keyword counts only.
 
+The `/api/v1/stats` response keeps existing keyword totals and adds `collection_parity`. Health reads counts from persisted Chroma metadata to avoid loading vector segments.
+
 To do
-- [ ] Add `KeywordIndex.delete_by_ids(collection, ids)`.
-- [ ] Give `DiscoveryManager` the keyword index; sync on create, merge-update, update, confirm and reject.
-- [ ] Sync the keyword index in `store_semantic_record`, `update_semantic_record_status`, `replace_semantic_record` and discovery promotion.
-- [ ] Replace the bootstrap rule with reconciliation: compare id sets per collection, upsert missing rows, delete orphans.
-- [ ] CLI `knowledgeforge index reconcile [--dry-run] [--collection X]`. Run automatically at start-up for the small collections only (discoveries, facts, runbooks, project_overviews, memory_cards).
-- [ ] `get_stats()` returns vector count, keyword count and `parity` per collection; `/api/v1/health` reports `degraded` when any collection drifts by more than 1%.
+- [x] Add `KeywordIndex.delete_by_ids(collection, ids)`.
+- [x] Give `DiscoveryManager` the keyword index; sync on create, merge-update, update, confirm and reject.
+- [x] Sync the keyword index in `store_semantic_record`, `update_semantic_record_status`, `replace_semantic_record` and discovery promotion.
+- [x] Replace the bootstrap rule with reconciliation: compare id sets per collection, upsert missing rows, delete orphans.
+- [x] CLI `knowledgeforge index reconcile [--dry-run] [--collection X]`. Run automatically at start-up for the small collections only (discoveries, facts, runbooks, project_overviews, memory_cards).
+- [x] `get_stats()` returns vector count, keyword count and `parity` per collection; `/api/v1/health` reports `degraded` when any collection drifts by more than 1%.
 - [ ] One-time backfill on the live index (expected: 560 discoveries, 5 facts, 2 runbooks, about 190 conversation chunks).
-- [ ] Tests: store, update and reject a discovery and a semantic record; assert keyword search follows each step.
+- [x] Tests: store, update and reject a discovery and a semantic record; assert keyword search follows each step.
 
 Acceptance criteria
 - After the backfill, vector and keyword counts are equal for discoveries, facts, runbooks and memory_cards; `index reconcile --dry-run` reports zero changes.

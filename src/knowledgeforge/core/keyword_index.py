@@ -268,6 +268,21 @@ class KeywordIndex:
                 (collection, project_name),
             )
 
+    def collection_counts(self) -> dict[str, int]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT collection, COUNT(*) FROM keyword_chunks GROUP BY collection"
+            ).fetchall()
+        return dict(rows)
+
+    def collection_ids(self, collection: str) -> set[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT chunk_id FROM keyword_chunks WHERE collection = ?",
+                (collection,),
+            ).fetchall()
+        return {row["chunk_id"] for row in rows}
+
     def delete_by_ids(self, collection: str, ids: list[str]) -> None:
         with self._lock, self._conn:
             self._conn.executemany(

@@ -168,6 +168,23 @@ def _scan_historical_jsonl_sessions(source_dir: Path) -> list[str]:
 
 # === INDEX COMMANDS ===
 
+@index_app.command("reconcile")
+def index_reconcile(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Report missing and orphan IDs"),
+    collection: str | None = typer.Option(None, "--collection"),
+):
+    """Reconcile keyword IDs with the vector store."""
+    from knowledgeforge.core.engine import KnowledgeForgeEngine
+
+    config = KnowledgeForgeConfig.load_config()
+    engine = KnowledgeForgeEngine(config, reconcile_on_startup=False)
+    try:
+        report = engine.reconcile_keyword_index(collection, dry_run=dry_run)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(report, indent=2))
+
+
 @index_app.command("vault")
 def index_vault(full: bool = typer.Option(False, "--full", help="Full reindex")):
     """Index/reindex the Obsidian vault."""

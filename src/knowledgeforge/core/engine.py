@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -64,7 +65,7 @@ class KnowledgeForgeEngine:
     It knows nothing about transport layers - it's a pure Python class.
     """
 
-    def __init__(self, config: KnowledgeForgeConfig):
+    def __init__(self, config: KnowledgeForgeConfig, *, reconcile_on_startup: bool = True):
         """Initialize the KnowledgeForge engine with all components.
 
         Args:
@@ -115,7 +116,7 @@ class KnowledgeForgeEngine:
                 model=getattr(config, 'enrichment_model', 'gpt-4o-mini'),
             )
 
-        self.discovery_manager = DiscoveryManager(self.store, self.embedder, config)
+        self.discovery_manager = DiscoveryManager(self.store, self.embedder, config, self.keyword_index)
 
         self.discovery_promoter = None
         if config.obsidian_vault_path:
@@ -124,55 +125,79 @@ class KnowledgeForgeEngine:
                 config.obsidian_discoveries_folder
             )
 
-        self._bootstrap_keyword_index()
+        if reconcile_on_startup:
+            self._bootstrap_keyword_index()
         logger.info("KnowledgeForgeEngine initialized successfully")
 
-    def _bootstrap_keyword_index(self) -> None:
-        """Backfill keyword index from existing Chroma collections when needed."""
-        collections = [
-            self.config.facts_collection,
-            self.config.runbooks_collection,
-            self.config.project_overviews_collection,
+    def _small_index_collections(self) -> list[str]:
+        return [
+            self.config.discoveries_collection, self.config.facts_collection,
+            self.config.runbooks_collection, self.config.project_overviews_collection,
             self.config.memory_cards_collection,
-            self.config.docs_collection,
-            self.config.code_collection,
-            self.config.discoveries_collection,
-            self.config.conversations_collection,
         ]
 
-        for collection in collections:
-            if collection == self.config.docs_collection and not self._documents_enabled():
-                continue
+    def _index_collections(self) -> list[str]:
+        return self._filter_enabled_collections([
+            self.config.docs_collection, self.config.code_collection, self.config.conversations_collection,
+            *self._small_index_collections(),
+        ])
+
+    def _bootstrap_keyword_index(self) -> None:
+        for collection in self._small_index_collections():
             try:
-                keyword_count = self.keyword_index.count(collection)
-                if keyword_count > 0:
-                    continue
-                if self._collection_is_keyword_only(collection):
-                    continue
+                self.reconcile_keyword_index(collection)
+            except Exception:
+                logger.warning("Keyword index reconciliation failed for %s", collection, exc_info=True)
 
-                chroma_count = self.store.count(collection)
-                if chroma_count == 0:
-                    continue
+    def reconcile_keyword_index(self, collection: str | None = None, *, dry_run: bool = False) -> dict:
+        """Repair missing and orphan keyword IDs using the vector store as source."""
+        enabled = self._index_collections()
+        if collection is not None and collection not in enabled:
+            raise ValueError(f"Unknown or disabled collection: {collection}")
+        selected = [collection] if collection is not None else enabled
+        counts = self.store.collection_counts()
+        report = {}
+        for name in selected:
+            if self._collection_is_keyword_only(name):
+                report[name] = {"skipped": "keyword-only"}
+                continue
+            vector_ids = self.store.collection_ids(name) if name in counts else set()
+            keyword_ids = self.keyword_index.collection_ids(name)
+            missing = sorted(vector_ids - keyword_ids)
+            orphans = sorted(keyword_ids - vector_ids)
+            report[name] = {"missing": len(missing), "orphans": len(orphans)}
+            if dry_run:
+                continue
+            if orphans and name not in counts:
+                # A missing Chroma collection could indicate an unavailable store.
+                raise RuntimeError(f"Cannot delete orphans from {name}: vector collection is missing")
+            for offset in range(0, len(missing), 500):
+                batch = missing[offset:offset + 500]
+                data = self.store.get(name, ids=batch)
+                if set(data["ids"]) != set(batch):
+                    raise RuntimeError(f"Vector records changed during reconciliation of {name}")
+                self.keyword_index.upsert_chunks(name, data["ids"], data["documents"], data["metadatas"])
+            if orphans:
+                # Recheck persisted IDs before deleting in case an ingest committed above.
+                current = self.store.collection_ids(name)
+                self.keyword_index.delete_by_ids(name, [chunk_id for chunk_id in orphans if chunk_id not in current])
+            if missing or orphans:
+                logger.info("Keyword reconciliation for %s: %s", name, report[name])
+        return report
 
-                data = self.store.get(collection)
-                ids = data.get("ids", [])
-                documents = data.get("documents", [])
-                metadatas = data.get("metadatas", [])
-                if not ids:
-                    continue
-
-                self.keyword_index.upsert_chunks(collection, ids, documents, metadatas)
-                logger.info(
-                    "Bootstrapped keyword index for '%s' with %s chunks",
-                    collection,
-                    len(ids),
-                )
-            except Exception as exc:
-                logger.warning(
-                    "Keyword index bootstrap skipped for '%s': %s",
-                    collection,
-                    exc,
-                )
+    def get_index_parity(self) -> dict[str, dict]:
+        vector_counts = self.store.collection_counts()
+        keyword_counts = self.keyword_index.collection_counts()
+        report = {}
+        for name in self._index_collections():
+            keyword = keyword_counts.get(name, 0)
+            vector = None if self._collection_is_keyword_only(name) else vector_counts.get(name, 0)
+            drift = abs(vector - keyword) / max(vector, 1) if vector is not None else 0.0
+            report[name] = {
+                "vector_count": vector, "keyword_count": keyword,
+                "parity": "ok" if not drift else "drift", "drift_fraction": drift,
+            }
+        return report
 
     def _embed_for_ingest(self, texts: list[str]) -> list[list[float]]:
         """Embed documents using the configured ingest batch size."""
@@ -1807,6 +1832,12 @@ class KnowledgeForgeEngine:
                 logger.warning(f"Failed to count collection {col}: {e}")
                 stats["collections"][col] = 0
 
+        try:
+            stats["collection_parity"] = self.get_index_parity()
+        except (OSError, sqlite3.Error) as exc:
+            logger.warning("Could not read index parity: %s", exc)
+            stats["collection_parity"] = {}
+
         stats["embedding_provider"] = self.embedder._resolved_provider()
         stats["embedding_model"] = self.embedder.model_name
         stats["embedding_dimension"] = getattr(self.embedder, "_dimension", None)
@@ -2623,6 +2654,7 @@ class KnowledgeForgeEngine:
             embeddings=[embedding],
             metadatas=[record.to_metadata()]
         )
+        self.keyword_index.upsert_chunks(collection, [chroma_id], [record.content], [record.to_metadata()])
         if self.ob1_bridge and self.ob1_bridge.is_configured():
             try:
                 self.ob1_bridge.push_semantic_record_to_ob1(record)
@@ -2632,7 +2664,7 @@ class KnowledgeForgeEngine:
 
     def promote_discovery_to_semantic(self, discovery_id: str, record_type: str, title: str = "") -> SemanticRecord:
         """Promote a confirmed discovery into a semantic record."""
-        discovery = self.get_discovery(discovery_id)
+        discovery = self.discovery_manager.get(discovery_id)
         if not discovery:
             raise RuntimeError(f"Discovery not found: {discovery_id}")
         if not discovery.confirmed:
@@ -2724,6 +2756,7 @@ class KnowledgeForgeEngine:
         record.superseded_by = superseded_by
         record.updated_at = datetime.now(timezone.utc).isoformat()
         self.store.update(collection, ids=[chroma_id], metadatas=[record.to_metadata()])
+        self.keyword_index.upsert_chunks(collection, [chroma_id], [content], [record.to_metadata()])
         return True
 
     def mark_semantic_reviewed(self, record_id: str, record_type: str) -> bool:
@@ -2747,6 +2780,7 @@ class KnowledgeForgeEngine:
         metadata["reviewed_at"] = now
         metadata["updated_at"] = now
         self.store.update(collection, ids=[chroma_id], metadatas=[metadata])
+        self.keyword_index.upsert_chunks(collection, [chroma_id], data["documents"], [metadata])
         return True
 
     def get_stale_records(self, stale_days: int = 30, project: str | None = None) -> list[SemanticRecord]:

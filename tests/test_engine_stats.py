@@ -12,6 +12,9 @@ from knowledgeforge.core.models import Chunk, MemoryCard
 
 
 class _ExplodingStore:
+    def collection_counts(self) -> dict[str, int]:
+        return {"documents": 11, "codebase": 7, "discoveries": 5}
+
     def count(self, collection: str) -> int:
         raise AssertionError(f"Chroma count should not be used for stats: {collection}")
 
@@ -31,6 +34,9 @@ class _FakeKeywordIndex:
 
     def count(self, collection: str) -> int:
         return self.counts.get(collection, 0)
+
+    def collection_counts(self) -> dict[str, int]:
+        return self.counts
 
 
 class _FakeEmbedder:
@@ -97,6 +103,8 @@ def test_get_stats_uses_keyword_index_instead_of_chroma_counts() -> None:
 
     assert stats["collections"]["documents"] == 11
     assert stats["collections"]["codebase"] == 7
+    assert stats["collection_parity"]["codebase"]["parity"] == "ok"
+    assert stats["collection_parity"]["discoveries"]["parity"] == "drift"
     assert stats["total_chunks"] == sum(engine.keyword_index.counts.values())
     assert stats["embedding_provider"] == "openrouter"
     assert stats["embedding_dimension"] == 1536
