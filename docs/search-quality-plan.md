@@ -1,6 +1,6 @@
 # Search quality: implementation plan
 
-Status: proposed, 2026-12-03. Nothing in this plan has been implemented.
+Status: approved 2026-12-03, in progress.
 Source: read-only audit of 122 real `search_knowledge` calls (70 unique queries) from agent transcripts, Sep 12 to Dec 3, 2026.
 
 ## Goal
@@ -32,6 +32,15 @@ The prototype of Phases 2 and 3 scored 0.85 and 28/28 on the first two rows. Scr
 | D4 | Re-enable the `documents` collection (12,450 chunks, currently off) | Keyword-only, after Phase 3, only if the eval does not regress | Phase 5 |
 | D5 | Build the reranker | Decide from Phase 4 numbers | Phase 6 |
 
+## Execution protocol
+
+- D1 is complete at `c16410f` on `search-quality`. Develop and test in the worktree, use temporary data for tests, and commit one series per milestone. Leave origin reconciliation to the owner.
+- D2 approves the MCP object response. REST keeps its list shape. Under D3, send the draft project list and aliases for owner approval before migration or ingest. D4 approves testing documents as keyword-only after Phase 3 and keeping them if no eval measure regresses. D5 and Phase 6 remain pending.
+- Preserve the Phase 0 rollback backup and evaluate against a frozen corpus derived from it. Dry-run migrations on the eval corpus and take a fresh dated backup before each live migration. Exclude notes created on or after 2026-12-03 from eval scoring. Hand-label the 25-query gold set from the baseline, keyword-only, and vector-only pools before inspecting new ranking output.
+- Report M0 through M4, then M5a, M5b and M5c–M5g to the planner's T3 thread. Include commits, checklist, acceptance evidence, eval results, tests, live changes and open decisions. End the turn and wait for GO, FIX or HOLD before advancing. Report a blocked gate with evidence.
+- Get the planner's explicit GO for live work. For an approved deployment, fast-forward local `master`, restart affected services, verify live behavior and report deployment evidence. Review the service changelog before service changes, and record operational changes in the machine AGENTS.md and changelog.
+- Check Open Skills before each phase and record non-obvious findings in KnowledgeForge.
+
 ## Order and size
 
 | Phase | What | Size | Depends on | Touches running services |
@@ -53,7 +62,7 @@ One commit series per phase on branch `search-quality`. Each phase ends with the
 Purpose: make every later change measurable against the real code, and make rollback possible.
 
 To do
-- [ ] Create branch `search-quality` from `master`; commit the current working tree as the baseline (D1).
+- [x] Create branch `search-quality` from `master`; commit the current working tree as the baseline (D1).
 - [ ] Back up `keyword_index.sqlite3`, `memory_registry.sqlite3` and the `chromadb/` directory to `~/.local/share/knowledgeforge/backups/20261203-pre-search-quality/`.
 - [ ] Move the audit scripts to `scripts/search_eval/` (`extract_transcripts.py`, `run_eval.py`).
 - [ ] Freeze the 70 real queries as `tests/fixtures/search_eval_queries.json` (query, project, source date).
