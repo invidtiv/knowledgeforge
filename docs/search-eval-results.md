@@ -1715,3 +1715,70 @@ The extra test and agent-tooling exclusions are expected to remove
 metadata estimate is 66 chunks in TailAgent, 142 in bs_alert_bot,
 34 in bslauncher and 243 in fill-map. The battlesim analysis files
 remain eligible.
+
+## M5h C# and Kotlin corpus trial
+
+**Review requested. Live deployment held.** The C# and Kotlin grammar
+wheels were installed with verified hashes and no dependencies. The
+core stayed at 0.25.2 and services were not restarted. All 151 tests
+passed. The parser prefixes method chunks with the qualified owner and
+includes the qualified method in metadata. Kotlin object methods use
+their object's qualified name. Anonymous and named companion objects
+use `Outer.Companion.method` and `Outer.<name>.method`, respectively.
+
+The frozen trial added 11,581 chunks from 1,060 source files and removed
+485 chunks from 51 newly excluded paths. After unrestricted
+reconciliation hit an uncached Bshome edit, the remaining batches
+seeded only the approved additions and removals and used the bounded
+REST reconciliation to apply them. Two current Bshome hashes differ
+from the frozen index. Provider spend was bounded by $0.6640 cumulative
+and $0.1495 incremental, using input bytes as an upper bound on tokens.
+
+| Measure | Post-rebuild B | M5h |
+| --- | ---: | ---: |
+| On-topic among returned | 0.84466 | 0.83810 |
+| Identifier recall | 29/29 | 29/29 |
+| Fact/runbook top 3 | 0/26 | 0/26 |
+| Gold MRR | 0.960 | 0.960 |
+| Gold recall@3 | 0.833 | 0.813 |
+| Gold recall@6 | 0.933 | 0.933 |
+| Gold nDCG | 0.866581 | 0.868321 |
+| Note-only recall@3 | 0.860 | 0.840 |
+| No-answer empty | 17/20 | 16/20 |
+| No-answer low confidence | 20/20 | 19/20 |
+| No-answer max results | 2 | 3 |
+
+The previously quoted 0.854 on-topic reference was ordering A. The
+comparison uses ordering B in both runs. Twenty-two of 78 ranked lists
+changed. The grade-2 discovery on fixture 35 was displaced from the
+top three by another discovery and stayed in the top six.
+Across the 70 real queries, the top-three slots for discoveries, cards
+and code changed from 151/53/2 to 152/53/1. Top-six slots for discoveries,
+cards, code and facts changed from 238/92/69/1 to 239/93/72/1.
+
+The SwiftUI probe returned one Kotlin navigation result at medium
+confidence with no matched keyword terms. The Unity probe matched
+`effect` and `graph`, the tax probe matched `income` and `rules`,
+and the Stripe probe returned three results on `webhook` or
+`signature` and `verification`. The ranking and floor stayed fixed.
+
+All ten symbol probes passed. Each new probe ranked first in both modes,
+with the method and its class context in the chunk. The six earlier
+code-only/default ranks were 1/4, 1/5, 1/2, 1/1, 1/1 and 1/1.
+All 36 code project filters passed. Parity was exact across seven
+collections, with zero missing vectors and zero reconciliation drift.
+
+The final corpus has 31,702 code vectors across 3,892 files and
+24,421,629 UTF-8 bytes of indexed text. The reused scratch segment
+occupies 318,548,940 bytes, or 10,048 bytes per vector, against the
+314,483,840-byte size gate. It retains allocation from earlier
+deletions. This run does not establish the size of an append to the
+compact live segment. The warm vector self-test took 14.48 s and
+parity took 589 ms, for 1.38% estimated sampler duty at the current
+cadences. The scratch API listened in 2.36 s and reached ok in
+16.55 s. Searches during and after warm-up took 2.32 s and 1.49 s.
+Health under load was 71 ms median and 194 ms maximum.
+
+Raw evidence, all four no-answer result texts with matched terms,
+and the unjudged top-three results are in
+`~/.local/share/knowledgeforge-search-eval-20261203/m5h-*.json`.
