@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -23,20 +24,16 @@ class KeywordIndex:
     def __init__(self, db_path: str):
         self.db_path = os.path.expanduser(db_path)
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn: sqlite3.Connection | None = None
-        self._ensure_schema()
-
-    @property
-    def conn(self) -> sqlite3.Connection:
-        if self._conn is None:
+        self._lock = threading.Lock()
+        with self._lock:
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
-        return self._conn
+            self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        conn = self.conn
+        conn = self._conn
         conn.execute(
             """
             CREATE VIRTUAL TABLE IF NOT EXISTS keyword_chunks USING fts5(
@@ -98,12 +95,12 @@ class KeywordIndex:
                 )
             )
 
-        with self.conn:
-            self.conn.executemany(
+        with self._lock, self._conn:
+            self._conn.executemany(
                 "DELETE FROM keyword_chunks WHERE chunk_id = ? AND collection = ?",
                 deletes,
             )
-            self.conn.executemany(
+            self._conn.executemany(
                 """
                 INSERT INTO keyword_chunks (
                     chunk_id, collection, file_path, project_name, language,
@@ -163,7 +160,8 @@ class KeywordIndex:
         """
 
         try:
-            rows = self.conn.execute(sql, params).fetchall()
+            with self._lock:
+                rows = self._conn.execute(sql, params).fetchall()
         except sqlite3.OperationalError as exc:
             logger.warning("Keyword search failed for query=%r: %s", query, exc)
             return []
@@ -187,21 +185,22 @@ class KeywordIndex:
         return results
 
     def clear_collection(self, collection: str) -> None:
-        with self.conn:
-            self.conn.execute(
+        with self._lock, self._conn:
+            self._conn.execute(
                 "DELETE FROM keyword_chunks WHERE collection = ?", (collection,)
             )
 
     def count(self, collection: str | None = None) -> int:
-        if collection:
-            row = self.conn.execute(
-                "SELECT COUNT(*) AS cnt FROM keyword_chunks WHERE collection = ?",
-                (collection,),
-            ).fetchone()
-        else:
-            row = self.conn.execute(
-                "SELECT COUNT(*) AS cnt FROM keyword_chunks"
-            ).fetchone()
+        with self._lock:
+            if collection:
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM keyword_chunks WHERE collection = ?",
+                    (collection,),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM keyword_chunks"
+                ).fetchone()
         return int(row["cnt"] if row else 0)
 
     def stats(self, collection: str, project_name: str | None = None) -> dict[str, int]:
@@ -211,16 +210,17 @@ class KeywordIndex:
             where_clauses.append("lower(project_name) = lower(?)")
             params.append(project_name)
 
-        row = self.conn.execute(
-            f"""
-            SELECT
-                COUNT(*) AS chunk_count,
-                COUNT(DISTINCT file_path) AS file_count
-            FROM keyword_chunks
-            WHERE {' AND '.join(where_clauses)}
-            """,
-            params,
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS chunk_count,
+                    COUNT(DISTINCT file_path) AS file_count
+                FROM keyword_chunks
+                WHERE {' AND '.join(where_clauses)}
+                """,
+                params,
+            ).fetchone()
         if not row:
             return {"chunk_count": 0, "file_count": 0}
         return {
@@ -229,15 +229,16 @@ class KeywordIndex:
         }
 
     def get_file_hash(self, collection: str, file_path: str) -> str:
-        row = self.conn.execute(
-            """
-            SELECT metadata_json
-            FROM keyword_chunks
-            WHERE collection = ? AND file_path = ?
-            LIMIT 1
-            """,
-            (collection, file_path),
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT metadata_json
+                FROM keyword_chunks
+                WHERE collection = ? AND file_path = ?
+                LIMIT 1
+                """,
+                (collection, file_path),
+            ).fetchone()
         if not row:
             return ""
 
@@ -250,15 +251,15 @@ class KeywordIndex:
         return str(content_hash or "")
 
     def delete_by_file_path(self, collection: str, file_path: str) -> None:
-        with self.conn:
-            self.conn.execute(
+        with self._lock, self._conn:
+            self._conn.execute(
                 "DELETE FROM keyword_chunks WHERE collection = ? AND file_path = ?",
                 (collection, file_path),
             )
 
     def delete_by_project(self, collection: str, project_name: str) -> None:
-        with self.conn:
-            self.conn.execute(
+        with self._lock, self._conn:
+            self._conn.execute(
                 "DELETE FROM keyword_chunks WHERE collection = ? AND lower(project_name) = lower(?)",
                 (collection, project_name),
             )
