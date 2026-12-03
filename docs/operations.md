@@ -236,3 +236,21 @@ live reconcile and run the backfill while indexing and agent writes are
 quiesced. Engine startup reconciles the small note collections
 automatically. Code and conversation reconciliation use the explicit
 command. Disabled and keyword-only collections are excluded from repair.
+
+### Project metadata for vector search
+
+Before activating Phase 3 on an existing store, back up Chroma and run
+the metadata-only migration with competing writers stopped. Use the same
+config as the search services. The migration neither reads embeddings nor
+regenerates them. It skips disabled and keyword-only collections.
+
+```bash
+knowledgeforge index normalize-projects --dry-run
+knowledgeforge index normalize-projects
+knowledgeforge index normalize-projects --dry-run
+```
+
+The migration adds `project_norm` to existing vector records with project
+metadata. New vector records populate it on write. The final dry run
+should report zero pending changes. Keyword search can normalize the
+existing project column in SQL.

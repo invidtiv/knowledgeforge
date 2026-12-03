@@ -104,6 +104,18 @@ class KnowledgeForgeConfig(BaseSettings):
     project_overviews_collection: str = "project_overviews"
     memory_cards_collection: str = "memory_cards"
     keyword_only_collections: list[str] = Field(default_factory=list)
+
+    search_rrf_k: int = Field(default=60, ge=1)
+    search_vector_weight: float = Field(default=0.45, ge=0, le=1)
+    search_keyword_weight: float = Field(default=0.55, ge=0, le=1)
+    search_vector_candidates: int = Field(default=40, ge=1)
+    search_candidates_per_result: int = Field(default=5, ge=1)
+    search_keyword_candidates: int = Field(default=40, ge=1)
+    search_min_cosine: float = Field(default=0.50, ge=-1, le=1)
+    search_min_matched_terms: int = Field(default=2, ge=1)
+    search_high_cosine: float = Field(default=0.65, ge=-1, le=1)
+    search_high_term_coverage: float = Field(default=0.6, ge=0, le=1)
+    search_max_chunks_per_file: int = Field(default=2, ge=1)
     documents_enabled: bool = True
 
     # Chunking

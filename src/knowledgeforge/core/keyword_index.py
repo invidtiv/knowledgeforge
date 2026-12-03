@@ -28,6 +28,8 @@ class KeywordIndex:
         with self._lock:
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
+            self._conn.create_function("project_norm", 1, lambda value: str(value or "").strip().casefold(),
+                                       deterministic=True)
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
             self._ensure_schema()
@@ -186,6 +188,66 @@ class KeywordIndex:
                     "bm25_score": float(row["bm25_score"]),
                 }
             )
+        return results
+
+    def search_global(self, query: str, collection_filters: dict[str, dict], limit: int,
+                      *, project: str | None = None) -> list[dict]:
+        """Run one FTS ranking across collections with scoped metadata filters."""
+        match_query = self._build_match_query(query)
+        if not match_query or not collection_filters:
+            return []
+        marks = ",".join("?" for _ in collection_filters)
+        clauses = ["keyword_chunks MATCH ?", f"collection IN ({marks})"]
+        args = [match_query, *collection_filters]
+        if project:
+            clauses.append("project_norm(project_name) = ?")
+            args.append(project.strip().casefold())
+
+        scopes, scope_args = [], []
+        status = "COALESCE(CASE WHEN json_valid(metadata_json) THEN json_extract(metadata_json, '$.status') END, 'active')"
+        for collection, filters in collection_filters.items():
+            predicates = ["collection = ?"]
+            scope_args.append(collection)
+            if filters.get("status"):
+                predicates.append(f"{status} = ?")
+                scope_args.append(filters["status"])
+            else:
+                predicates.append(f"{status} NOT IN ('superseded','deprecated','cancelled')")
+            for field in ("language", "category"):
+                if filters.get(field):
+                    predicates.append(f"{field} = ?")
+                    scope_args.append(filters[field])
+            if filters.get("confirmed") is True:
+                predicates.append("confirmed = '1'")
+            if filters.get("tags"):
+                predicates.append("frontmatter_tags LIKE ?")
+                scope_args.append(f"%{filters['tags'][0]}%")
+            scopes.append("(" + " AND ".join(predicates) + ")")
+        clauses.append("(" + " OR ".join(scopes) + ")")
+        args.extend(scope_args)
+        args.append(limit)
+        with self._lock:
+            rows = self._conn.execute(
+                f"""
+                SELECT chunk_id, collection, content, metadata_json, bm25(keyword_chunks) AS bm25_score
+                FROM keyword_chunks
+                WHERE {' AND '.join(clauses)}
+                ORDER BY bm25_score ASC, collection ASC, chunk_id ASC
+                LIMIT ?
+                """,
+                args,
+            ).fetchall()
+        results = []
+        for row in rows:
+            try:
+                metadata = json.loads(row["metadata_json"] or "{}")
+            except json.JSONDecodeError:
+                metadata = {}
+            results.append({
+                "chunk_id": row["chunk_id"], "collection": row["collection"],
+                "content": row["content"] or "", "metadata": metadata or {},
+                "bm25": float(row["bm25_score"]),
+            })
         return results
 
     def clear_collection(self, collection: str) -> None:

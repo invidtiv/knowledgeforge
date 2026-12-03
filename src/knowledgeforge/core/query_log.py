@@ -118,8 +118,10 @@ class QueryLog:
     def stats(self, days, now=None):
         cutoff = timestamp((now or datetime.now(timezone.utc)) - timedelta(days=days))
         events = self.events(since=cutoff)
-        errors = Counter(error.get("collection") or "request"
-                         for event in events for error in event["errors_json"])
+        errors = Counter(
+            collection for event in events for error in event["errors_json"]
+            for collection in (error.get("collections") or [error.get("collection") or "request"])
+        )
         latencies = sorted(event["latency_ms"] for event in events)
         embedding = sorted(event["embed_ms"] for event in events)
 

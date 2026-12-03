@@ -52,19 +52,18 @@ def test_log_captures_independent_leg_failures(engine, monkeypatch):
     def fail_vector(**kwargs):
         raise RuntimeError("vector store failed")
 
-    def fail_keyword(**kwargs):
-        assert kwargs["raise_errors"]
+    def fail_keyword(*args, **kwargs):
         raise sqlite3.OperationalError("keyword store failed")
 
     monkeypatch.setattr(engine.store, "query", fail_vector)
-    monkeypatch.setattr(engine.keyword_index, "search", fail_keyword)
+    monkeypatch.setattr(engine.keyword_index, "search_global", fail_keyword)
     assert not engine.search("telemetry", collections=["facts"]).results
     row, = engine.query_log.events()
     assert row["embed_ms"] > 0
     assert row["latency_ms"] >= row["embed_ms"]
     assert row["errors_json"] == [
         {"collection": "facts", "leg": "vector", "type": "RuntimeError"},
-        {"collection": "facts", "leg": "keyword", "type": "OperationalError"},
+        {"collections": ["facts"], "leg": "keyword", "type": "OperationalError"},
     ]
     assert engine.query_log.stats(7)["errors_by_collection"] == {"facts": 2}
 

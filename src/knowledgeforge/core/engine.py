@@ -26,6 +26,7 @@ from knowledgeforge.core.embedder import Embedder
 from knowledgeforge.core.keyword_index import KeywordIndex
 from knowledgeforge.core.memory_registry import MemoryRegistry
 from knowledgeforge.core.query_log import QueryLog, timestamp
+from knowledgeforge.core.ranking import RankingParameters, fuse, terms
 from knowledgeforge.core.store import VectorStore
 from knowledgeforge.core.models import (
     Chunk, Discovery, SearchResult, SearchResponse, IngestResult, ProjectInfo,
@@ -550,187 +551,139 @@ class KnowledgeForgeEngine:
                     search_time_ms=round((time.time() - start_time) * 1000, 2),
                 )
 
-            candidate_count = max(max_results * 20, 100) if project else max(max_results * 4, max_results)
-            vector_collections = [
-                col_name for col_name in collections
-                if not self._collection_is_keyword_only(col_name)
-            ]
+            cfg = self.config
+            candidate_count = max(cfg.search_vector_candidates, max_results * cfg.search_candidates_per_result)
+            vector_collections = [name for name in collections if not self._collection_is_keyword_only(name)]
             query_embedding = self._search_embedding(query, event) if vector_collections else None
-            merged: dict[str, dict] = {}
-
-            vector_jobs = {}
-            keyword_jobs = {}
-            with ThreadPoolExecutor(max_workers=max(2, len(collections) * 2)) as executor:
-                for col_name in collections:
-                    where = self._build_where_filter(
-                        col_name, project, tags, language, category, confirmed_only
-                    )
-                    keyword_filter = self._build_keyword_filter(
-                        col_name, project, tags, language, category, confirmed_only
-                    )
-
-                    if query_embedding is not None and not self._collection_is_keyword_only(col_name):
-                        vector_jobs[
-                            executor.submit(
-                                self.store.query,
-                                collection=col_name,
-                                query_embedding=query_embedding,
-                                n_results=candidate_count,
-                                where=where if where else None,
-                            )
-                        ] = col_name
-                    keyword_jobs[
-                        executor.submit(
-                            self.keyword_index.search,
-                            query=query,
-                            collection=col_name,
-                            limit=candidate_count,
-                            filters=keyword_filter,
-                            raise_errors=True,
-                        )
-                    ] = col_name
-
-                for future, col_name in vector_jobs.items():
+            keyword_filters = {
+                name: self._build_keyword_filter(name, project, tags, language, category, confirmed_only)
+                for name in collections
+            }
+            vector_hits = []
+            with ThreadPoolExecutor(max_workers=len(vector_collections) + 1) as executor:
+                keyword_job = executor.submit(
+                    self.keyword_index.search_global, query, keyword_filters,
+                    max(cfg.search_keyword_candidates, max_results), project=project,
+                )
+                vector_jobs = {
+                    executor.submit(
+                        self.store.query, collection=name, query_embedding=query_embedding,
+                        n_results=candidate_count,
+                        where=self._build_where_filter(name, project, tags, language, category, confirmed_only),
+                    ): name for name in vector_collections
+                }
+                for future, name in vector_jobs.items():
                     try:
                         raw = future.result()
-                    except Exception as e:
-                        event["errors_json"].append({"leg": "vector", "collection": col_name,
-                                                     "type": type(e).__name__})
-                        logger.warning("Vector search failed for collection '%s': %s", col_name, e)
+                    except Exception as exc:
+                        event["errors_json"].append({"leg": "vector", "collection": name,
+                                                     "type": type(exc).__name__})
+                        logger.warning("Vector search failed for collection '%s': %s", name, exc)
                         continue
+                    if raw.get("ids"):
+                        for chunk_id, content, metadata, distance in zip(
+                            raw["ids"][0], raw["documents"][0], raw["metadatas"][0], raw["distances"][0]
+                        ):
+                            vector_hits.append({
+                                "collection": name, "chunk_id": chunk_id, "content": content or "",
+                                "metadata": metadata or {}, "cosine": 1.0 - float(distance),
+                            })
+                try:
+                    keyword_hits = keyword_job.result()
+                except Exception as exc:
+                    event["errors_json"].append({"leg": "keyword", "collections": collections,
+                                                 "type": type(exc).__name__})
+                    logger.warning("Global keyword search failed: %s", exc)
+                    keyword_hits = []
 
-                    if not raw.get("ids") or not raw["ids"][0]:
-                        continue
-
-                    for i in range(len(raw["ids"][0])):
-                        chunk_id = raw["ids"][0][i]
-                        distance = float(raw["distances"][0][i])
-                        vector_score = max(0.0, min(1.0, 1.0 - (distance / 2.0)))
-                        key = f"{col_name}:{chunk_id}"
-
-                        entry = merged.setdefault(
-                            key,
-                            {
-                                "collection": col_name,
-                                "chunk_id": chunk_id,
-                                "content": "",
-                                "metadata": {},
-                                "vector_score": 0.0,
-                                "keyword_score": 0.0,
-                            },
-                        )
-                        entry["cosine"] = 1.0 - distance
-                        entry["vector_score"] = max(entry["vector_score"], vector_score)
-                        entry["content"] = raw["documents"][0][i] or entry["content"]
-                        entry["metadata"] = raw["metadatas"][0][i] or entry["metadata"]
-
-                for future, col_name in keyword_jobs.items():
-                    try:
-                        keyword_results = future.result()
-                    except Exception as e:
-                        event["errors_json"].append({"leg": "keyword", "collection": col_name,
-                                                     "type": type(e).__name__})
-                        logger.warning("Keyword search failed for collection '%s': %s", col_name, e)
-                        continue
-
-                    for rank, item in enumerate(keyword_results):
-                        keyword_score = 1.0 / (1.0 + rank)
-                        item_collection = item.get("collection") or col_name
-                        key = f"{item_collection}:{item['chunk_id']}"
-
-                        entry = merged.setdefault(
-                            key,
-                            {
-                                "collection": item_collection,
-                                "chunk_id": item["chunk_id"],
-                                "content": "",
-                                "metadata": {},
-                                "vector_score": 0.0,
-                                "keyword_score": 0.0,
-                            },
-                        )
-                        entry["bm25"] = item.get("bm25_score")
-                        entry["kw_rank"] = rank
-                        entry["keyword_score"] = max(entry["keyword_score"], keyword_score)
-                        entry["content"] = item.get("content") or entry["content"]
-                        entry["metadata"] = item.get("metadata") or entry["metadata"]
-
-            event["n_candidates"] = len(merged)
-            all_results: list[tuple[SearchResult, dict]] = []
-            for item in merged.values():
-                metadata = item["metadata"] or {}
-                if project and not self._metadata_matches_project(metadata, project):
-                    continue
-                status = metadata.get("status", "active")
-                if item["collection"] == self.config.memory_cards_collection:
-                    if status in {"superseded", "deprecated", "cancelled"}:
-                        continue
-                elif status != "active":
-                    continue
-
-                trust_level = str(metadata.get("trust_level", "T4") or "T4")
-                trust_boost = {
-                    "T1": 1.00,
-                    "T2": 0.95,
-                    "T3": 0.85,
-                    "T4": 0.70,
-                }.get(trust_level, 0.70)
-
-                if item["collection"] == self.config.memory_cards_collection:
-                    trust_boost *= {
-                        "active_verified": 1.00,
-                        "verified": 1.00,
-                        "current": 1.00,
-                        "active": 0.95,
-                        "resolved": 0.90,
-                        "failed": 0.88,
-                        "active_unverified": 0.84,
-                        "open_unverified": 0.78,
-                        "historical": 0.58,
-                        "superseded_candidate": 0.45,
-                    }.get(str(status), 0.70)
-                    if not bool(metadata.get("current_truth", False)):
-                        trust_boost *= 0.95
-
-                if self._collection_is_keyword_only(item["collection"]) and item["keyword_score"] > 0:
-                    final_score = item["keyword_score"] * trust_boost
-                else:
-                    final_score = ((item["vector_score"] * 0.7) + (item["keyword_score"] * 0.3)) * trust_boost
-                if final_score < min_score_threshold:
-                    continue
-                all_results.append(
-                    (SearchResult(
-                        content=item["content"],
-                        score=round(final_score, 4),
-                        metadata=metadata,
-                        collection=item["collection"],
-                    ), item)
+            vector_hits = self._rankable_hits(vector_hits)
+            keyword_hits = self._rankable_hits(keyword_hits)
+            event["n_candidates"] = len({
+                (hit["collection"], hit["chunk_id"]) for hit in vector_hits + keyword_hits
+            })
+            parameters = RankingParameters(
+                query=query, k=cfg.search_rrf_k, vector_weight=cfg.search_vector_weight,
+                keyword_weight=cfg.search_keyword_weight, min_cosine=cfg.search_min_cosine,
+                min_matched_terms=cfg.search_min_matched_terms,
+            )
+            ranked = fuse(vector_hits, keyword_hits, parameters)
+            eligible = self._collapse_search_hits(ranked, min_score_threshold)
+            hits = eligible[:max_results]
+            results = [
+                SearchResult(
+                    content=hit["content"], score=round(hit["score"], 4), metadata=hit["metadata"],
+                    collection=hit["collection"], similarity=hit.get("cosine"),
+                    matched_terms=hit["matched_terms"],
                 )
-
-            all_results.sort(key=lambda pair: pair[0].score, reverse=True)
-            top = all_results[:max_results]
-            top_results = [result for result, _ in top]
-            event["n_returned"] = len(top)
+                for hit in hits
+            ]
+            event["n_returned"] = len(results)
             event["results_json"] = [
                 self._logged_result(rank, result, detail)
-                for rank, (result, detail) in enumerate(top, 1)
+                for rank, (result, detail) in enumerate(zip(results, hits), 1)
             ]
-
-            search_time = (time.time() - start_time) * 1000  # ms
-
-            logger.info(
-                "Hybrid search completed: query='%s...', results=%s, time=%.2fms",
-                sanitize_text(query)[:50],
-                len(top_results),
-                search_time,
-            )
-
+            search_time = (time.time() - start_time) * 1000
+            logger.info("Hybrid search completed: query='%s...', results=%s, time=%.2fms",
+                        sanitize_text(query)[:50], len(results), search_time)
             return SearchResponse(
-                query=query,
-                results=top_results,
-                total_results=len(all_results),
-                search_time_ms=round(search_time, 2)
+                query=query, results=results, total_results=len(eligible),
+                search_time_ms=round(search_time, 2),
+                confidence=self._search_confidence(query, results),
             )
+
+    def _rankable_hits(self, hits: list[dict]) -> list[dict]:
+        active = []
+        for hit in hits:
+            metadata = hit["metadata"]
+            status = metadata.get("status", "active")
+            trust = {"T1": 1.0, "T2": 0.95, "T3": 0.85, "T4": 0.70}.get(
+                metadata.get("trust_level"), 0.70
+            )
+            if hit["collection"] == self.config.memory_cards_collection:
+                if status in {"superseded", "deprecated", "cancelled"}:
+                    continue
+                trust *= {
+                    "active_verified": 1.00, "verified": 1.00, "current": 1.00, "active": 0.95,
+                    "resolved": 0.90, "failed": 0.88, "active_unverified": 0.84,
+                    "open_unverified": 0.78, "historical": 0.58, "superseded_candidate": 0.45,
+                }.get(status, 0.70)
+                if not metadata.get("current_truth"):
+                    trust *= 0.95
+            elif status != "active":
+                continue
+            active.append({**hit, "trust": trust})
+        return active
+
+    def _collapse_search_hits(self, hits: list[dict], min_score: float) -> list[dict]:
+        eligible, titles, files = [], set(), Counter()
+        for hit in hits:
+            if hit["score"] < min_score:
+                continue
+            metadata = hit["metadata"]
+            title = " ".join(str(metadata.get("title") or "").casefold().split())
+            path = metadata.get("file_path") or metadata.get("source_file")
+            if title and title in titles:
+                continue
+            if path and files[path] >= self.config.search_max_chunks_per_file:
+                continue
+            eligible.append(hit)
+            if path:
+                files[path] += 1
+            if title:
+                titles.add(title)
+        return eligible
+
+    def _search_confidence(self, query: str, results: list[SearchResult]) -> str:
+        if not results:
+            return "low"
+        first = results[0]
+        cosine = first.similarity if first.similarity is not None else -1
+        coverage = len(first.matched_terms) / max(1, len(terms(query)))
+        if cosine >= self.config.search_high_cosine and coverage >= self.config.search_high_term_coverage:
+            return "high"
+        if cosine >= self.config.search_min_cosine or coverage >= self.config.search_high_term_coverage:
+            return "medium"
+        return "low"
 
     def _build_keyword_filter(
         self,
@@ -742,7 +695,7 @@ class KnowledgeForgeEngine:
         confirmed_only: bool = False,
     ) -> dict:
         """Build keyword index filters with the same semantics as vector search."""
-        filters = {"status": "active"}
+        filters = {} if collection == self.config.memory_cards_collection else {"status": "active"}
 
         if collection in [self.config.facts_collection, self.config.runbooks_collection, self.config.project_overviews_collection]:
             if project:
@@ -788,52 +741,37 @@ class KnowledgeForgeEngine:
 
     def _build_where_filter(self, collection, project, tags, language, category, confirmed_only):
         """Build ChromaDB where filter based on parameters and collection type."""
-        # Project matching is applied after retrieval with case-insensitive metadata
-        # checks so legacy mixed-case project values are still included.
-        project = None
-        filters = []
+        filters = [{"project_norm": self._normalize_project_name(project)}] if project else []
         if collection != self.config.memory_cards_collection:
             filters.append({"status": "active"})
 
         if collection in [self.config.facts_collection, self.config.runbooks_collection, self.config.project_overviews_collection]:
-            if project:
-                filters.append({"project": project})
             if tags:
                 filters.append({"tags": {"$contains": tags[0]}})
 
         elif collection == self.config.memory_cards_collection:
-            if project:
-                filters.append({"project": project})
             if category:
                 filters.append({"category": category})
             if tags:
                 filters.append({"tags": {"$contains": tags[0]}})
 
         elif collection == self.config.docs_collection:
-            if project:
-                filters.append({"frontmatter_project": project})
             if tags:
                 # ChromaDB can only do simple contains for single tag
                 # For multiple tags, we'd need to do post-filtering
                 filters.append({"frontmatter_tags": {"$contains": tags[0]}})
 
         elif collection == self.config.code_collection:
-            if project:
-                filters.append({"project_name": project})
             if language:
                 filters.append({"language": language})
 
         elif collection == self.config.discoveries_collection:
-            if project:
-                filters.append({"project": project})
             if category:
                 filters.append({"category": category})
             if confirmed_only:
                 filters.append({"confirmed": True})
 
         elif collection == self.config.conversations_collection:
-            if project:
-                filters.append({"project": project})
             if category:
                 filters.append({"category": category})
 

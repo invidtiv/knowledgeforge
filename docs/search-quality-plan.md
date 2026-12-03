@@ -168,17 +168,17 @@ Design
 - All weights and limits live in config.
 
 To do
-- [ ] Extract fusion into a pure function `fuse(vector_hits, keyword_hits, params)` in a new `core/ranking.py`, with unit tests.
-- [ ] Add a global BM25 query to `KeywordIndex` (multi-collection, project filter in SQL).
-- [ ] Rewrite `engine.search()` to use the two legs and `fuse()`; keep the public signature and the `n_results` / `min_score` aliases.
-- [ ] Project filter push-down: add a lowercased `project_norm` metadata field at write time, backfill it by metadata update (no re-embedding), and filter in the vector query.
-- [ ] Calibrate `search_min_cosine` and `search_min_matched_terms` on the gold set: keep at least 95% of gold notes.
-- [ ] Collapse duplicates: at most 2 chunks per file, and one result per identical normalised title.
-- [ ] Unit tests built from recorded audit cases:
+- [x] Extract fusion into a pure function `fuse(vector_hits, keyword_hits, params)` in a new `core/ranking.py`, with unit tests.
+- [x] Add a global BM25 query to `KeywordIndex` (multi-collection, project filter in SQL).
+- [x] Rewrite `engine.search()` to use the two legs and `fuse()`; keep the public signature and the `n_results` / `min_score` aliases.
+- [x] Project filter push-down: add a lowercased `project_norm` metadata field at write time, dry-run and backfill the eval corpus by metadata update (no re-embedding), and filter in the vector query. Live migration requires GO.
+- [x] Calibrate `search_min_cosine` and `search_min_matched_terms` on the even-indexed gold queries: keep at least 95% of gold notes. Report even and odd gold measures and one-step sensitivity.
+- [x] Collapse duplicates: at most 2 chunks per file, and one result per identical normalised title.
+- [x] Unit tests built from recorded audit cases:
   - a one-row collection with a weak match does not reach the top 3;
   - "remote-play TURN coturn relay" ranks a remote-play TURN note first;
   - a query with no related notes returns `confidence: low` and fewer than `max_results` results.
-- [ ] Run the eval; record numbers in `docs/search-eval-results.md`.
+- [x] Run the eval; record numbers in `docs/search-eval-results.md`.
 
 Note: `_score_with_boost` ([engine.py:741](../src/knowledgeforge/core/engine.py)) is already unused. Leave it; removal is a separate clean-up.
 
@@ -186,7 +186,7 @@ Acceptance criteria (eval through the real code path)
 - On-topic@5 at least 0.80 (baseline 0.38).
 - Identifier recall@6 at least 26/28 (baseline 13/28).
 - Lone runbook or fact in top 3 for at most 2 of 26 unfiltered queries (baseline 19).
-- Gold-set MRR improves over baseline and no gold query loses more than 2 ranks.
+- Gold MRR and nDCG are at least M2’s and no gold query loses more than 2 ranks.
 - At least 3 of the 70 replayed queries return fewer than `max_results` results (baseline: none trimmed by score).
 - A project-filtered code query returns code from that project when the project is indexed.
 - Eval search time with cached embeddings at p50 and p90 is no worse than baseline +20%. Judge live latency from the query log after deployment, with embedding time reported separately.

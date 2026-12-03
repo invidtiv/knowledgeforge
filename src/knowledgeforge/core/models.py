@@ -125,6 +125,8 @@ class SearchResult(BaseModel):
     score: float                       # 0-1 higher=better
     metadata: dict
     collection: str                    # docs, code, or discoveries
+    similarity: float | None = None
+    matched_terms: list[str] = Field(default_factory=list)
 
 
 class SearchResponse(BaseModel):
@@ -133,6 +135,7 @@ class SearchResponse(BaseModel):
     results: list[SearchResult]
     total_results: int
     search_time_ms: float
+    confidence: str = "low"
 
 
 class SearchSnippet(BaseModel):

@@ -63,10 +63,11 @@ class _ExplodingKeywordIndex:
 
 
 class _SearchKeywordIndex:
-    def search(self, **kwargs):
+    def search_global(self, *args, **kwargs):
         return [
             {
                 "chunk_id": "doc_1",
+                "bm25": -1.0,
                 "collection": "documents",
                 "content": "A markdown document about queue recovery.",
                 "metadata": {
@@ -137,9 +138,10 @@ def test_keyword_only_store_writes_sqlite_without_chroma_or_embeddings() -> None
         assert engine.keyword_index.get_file_hash("documents", "docs/queue.md") == "hash-1"
 
 
-def test_keyword_only_search_skips_vector_store_and_embeddings() -> None:
+def test_keyword_only_search_skips_vector_store_and_embeddings(tmp_path) -> None:
     engine = KnowledgeForgeEngine.__new__(KnowledgeForgeEngine)
-    engine.config = SimpleNamespace(
+    engine.config = KnowledgeForgeConfig(
+        data_dir=str(tmp_path),
         keyword_only_collections=["documents"],
         project_paths=[],
         facts_collection="facts",
@@ -165,7 +167,8 @@ def test_keyword_only_search_skips_vector_store_and_embeddings() -> None:
 def test_project_search_is_case_insensitive_for_memory_cards() -> None:
     with tempfile.TemporaryDirectory() as tmp_dir:
         engine = KnowledgeForgeEngine.__new__(KnowledgeForgeEngine)
-        engine.config = SimpleNamespace(
+        engine.config = KnowledgeForgeConfig(
+            data_dir=tmp_dir,
             documents_enabled=False,
             keyword_only_collections=["memory_cards"],
             project_paths=[{"path": f"{tmp_dir}/wellnessreachai", "name": "WellnessReachAI"}],

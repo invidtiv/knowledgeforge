@@ -307,3 +307,92 @@ The first two live post-M2 searches returned results with zero leg errors.
 Engine p50/p90 was 0.624/6.199 s and embedding p50/p90 was 0.412/0.858 s.
 These are one MCP and one REST probe, in that order. The post-M1 repeat
 samples above remain the available warm comparison.
+
+## M3 — global ranking
+
+The scratch corpus was restored from the sealed snapshot, cutoff-pruned,
+reconciled to M2 keyword parity and then migrated with
+`index normalize-projects`. Metadata-only updates covered 8,026 code
+chunks, 24,446 conversation chunks, 554 discoveries, six facts, three
+runbooks and 2,068 memory cards. A second dry run reported zero pending
+updates. Disabled documents were excluded. Field normalization and
+project-filtered code retrieval passed an isolated integration test.
+
+The even-indexed half (12 queries, 21 grade-2 labels) was the only
+calibration set. It selected a cosine floor of 0.50, two matched terms,
+and vector/keyword weights of 0.45/0.55 with RRF k=60. All 21 available
+grade-2 candidates survived the floor on this half. Across the completed
+run, all 46 grade-2 labels were retrieved and survived the floor. The
+calibration started from (0.45 cosine, 2 terms, 0.55 vector weight),
+compared coordinate neighbors by even-half nDCG and MRR subject to
+95% floor retention, and kept the current setting on a tie.
+
+| Parameter varied | Lower step | Selected | Upper step |
+|---|---:|---:|---:|
+| Cosine floor / even nDCG@6 | 0.45 / 0.8353 | 0.50 / 0.8401 | 0.55 / 0.8405 |
+| Matched terms / even nDCG@6 | 1 / 0.8353 | 2 / 0.8401 | 3 / 0.8401 |
+| Vector weight / even nDCG@6 | 0.35 / 0.8338 | 0.45 / 0.8401 | 0.55 / 0.8369 |
+
+All nine sensitivity checks retained 21/21 eligible grade-2 candidates.
+The private `m3-calibration.json` includes MRR and both recall measures
+for each step. The held-out metrics were measured only after the values
+were selected.
+
+| Measure | M0 | M2 | M3 |
+|---|---:|---:|---:|
+| On-topic@5 (n=21) | 0.381 | 0.543 | 0.819 |
+| Identifier recall@6 (n=28) | 13/28 | 27/28 | 28/28 |
+| Fact/runbook in top 3 (n=26) | 19/26 | 17/26 | 0/26 |
+| Gold MRR@6 | 0.273 | 0.661 | 0.940 |
+| Gold recall@3 | 0.267 | 0.607 | 0.860 |
+| Gold recall@6 | 0.347 | 0.787 | 0.960 |
+| Gold nDCG@6 | 0.342 | 0.624 | 0.854 |
+| Raw trimmed queries | 1 | 1 | 1 |
+| Cached search seconds p50 / p90 | 0.554 / 1.028 | 0.525 / 0.863 | 0.427 / 0.717 |
+
+| Gold cohort | MRR@6 | Recall@3 | Recall@6 | nDCG@6 |
+|---|---:|---:|---:|---:|
+| Even calibration (n=12) | 0.958 | 0.861 | 0.917 | 0.840 |
+| Odd held-out (n=13) | 0.923 | 0.859 | 1.000 | 0.867 |
+| Overall (n=25) | 0.940 | 0.860 | 0.960 | 0.854 |
+
+Gold values remain preliminary until review. The private
+`m3-unjudged.json` lists each unjudged top-three result with fixture index,
+query, key and full text. No gold query lost more than two best-answer
+ranks against M2. The only decline was query 9, from rank 1 to rank 2.
+
+The trimming gate failed. Query 51 (`project=bschat`) was the only run
+below six results and returned none because the frozen corpus supplied
+no candidates. Zero queries were observed to shorten due to the plan's
+relevance floor. The calibrated ranking was left unchanged after seeing
+the full replay.
+
+The first search in a fresh scratch process for the recorded remote-play
+TURN query took 2.199 s. Its overlapping vector calls took 0.845–2.026 s,
+with discoveries the slowest (2.026 s) and code next (1.886 s).
+Global keyword retrieval took 0.050 s and the cached embedding lookup
+took 1.81 µs. A repeat took 0.519 s, with vector calls at 0.036–0.450 s
+and keyword at 0.014 s. A remote-play discovery ranked first on both
+calls. Detailed timings are in the private `m3-cold.json`.
+
+Live since M2 deployment at the M3 check: three searches, zero empty
+responses, and zero errors on all legs and collections. Engine p50/p90
+was 1.369/6.199 s and embedding p50/p90 was 0.722/0.858 s. M3 has not
+been deployed.
+
+To reproduce from the worktree, use the same explicit eval config and
+reset/reconcile steps from M2. Then run:
+
+```bash
+"$python" -m knowledgeforge.interfaces.cli index normalize-projects --dry-run
+"$python" -m knowledgeforge.interfaces.cli index normalize-projects
+"$python" -m knowledgeforge.interfaces.cli index normalize-projects --dry-run
+"$python" scripts/search_eval/run_eval.py --calibrate --cache "$audit/embedding-cache.json" --output "$audit/m3-calibration.json"
+"$python" scripts/search_eval/run_eval.py --cache "$audit/embedding-cache.json" --output "$audit/m3-final.json" --unjudged "$audit/m3-unjudged.json"
+```
+
+Final verification after guarding malformed legacy keyword metadata passed
+96 tests. A second full replay reproduced all aggregate quality metrics
+and the trimming miss. Its search p50/p90 was 0.395/0.779 s with embedding
+cache p50/p90 1.95/2.47 µs and zero failed legs. The output is
+`m3-final-verified.json`.

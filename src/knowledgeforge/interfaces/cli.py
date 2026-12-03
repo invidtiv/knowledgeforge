@@ -185,6 +185,20 @@ def index_reconcile(
     typer.echo(json.dumps(report, indent=2))
 
 
+@index_app.command("normalize-projects")
+def index_normalize_projects(dry_run: bool = typer.Option(False, "--dry-run")):
+    """Backfill normalized projects in enabled vector collections."""
+    from knowledgeforge.core.engine import KnowledgeForgeEngine
+
+    config = KnowledgeForgeConfig.load_config()
+    engine = KnowledgeForgeEngine(config, reconcile_on_startup=False)
+    report = {
+        name: engine.store.normalize_project_metadata(name, dry_run=dry_run)
+        for name in engine._index_collections() if not engine._collection_is_keyword_only(name)
+    }
+    typer.echo(json.dumps(report, indent=2))
+
+
 @index_app.command("vault")
 def index_vault(full: bool = typer.Option(False, "--full", help="Full reindex")):
     """Index/reindex the Obsidian vault."""

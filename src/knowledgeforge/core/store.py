@@ -95,6 +95,13 @@ class VectorStore:
                         raise RuntimeError(f"Collection access failed for '{name}': {e}") from e
         return self._collections[name]
 
+    @staticmethod
+    def _with_project_norm(metadata: dict) -> dict:
+        for key in ("project_normalized", "project_name", "project", "frontmatter_project"):
+            if metadata.get(key):
+                return {**metadata, "project_norm": str(metadata[key]).strip().casefold()}
+        return metadata
+
     def add(
         self,
         collection: str,
@@ -135,7 +142,7 @@ class VectorStore:
                     ids=ids[i:end],
                     documents=documents[i:end],
                     embeddings=embeddings[i:end],
-                    metadatas=metadatas[i:end]
+                    metadatas=[self._with_project_norm(meta) for meta in metadatas[i:end]]
                 )
                 total_added += (end - i)
                 logger.debug(f"Added batch {i//batch_size + 1}: {end - i} items to '{collection}'")
@@ -234,7 +241,7 @@ class VectorStore:
             if embeddings is not None:
                 kwargs["embeddings"] = embeddings
             if metadatas is not None:
-                kwargs["metadatas"] = metadatas
+                kwargs["metadatas"] = [self._with_project_norm(meta) for meta in metadatas]
 
             col.update(**kwargs)
             logger.info(f"Updated {len(ids)} items in collection '{collection}'")
@@ -371,6 +378,32 @@ class VectorStore:
             JOIN embeddings e ON e.segment_id = s.id
             WHERE c.name = ?
         """, (collection,))}
+
+    def normalize_project_metadata(self, collection: str, *, dry_run: bool) -> int:
+        """Backfill project_norm without reading document text or embeddings."""
+        fields = ("project_normalized", "project_name", "project", "frontmatter_project", "project_norm")
+        values_sql = ", ".join(f"MAX(CASE WHEN m.key = ? THEN m.string_value END)" for _ in fields)
+        rows = self._metadata_inventory(f"""
+            SELECT e.embedding_id, {values_sql}
+            FROM collections c
+            JOIN segments s ON s.collection = c.id AND s.scope = 'METADATA'
+            JOIN embeddings e ON e.segment_id = s.id
+            JOIN embedding_metadata m ON m.id = e.id
+            WHERE c.name = ? AND m.key IN (?, ?, ?, ?, ?)
+            GROUP BY e.embedding_id
+        """, (*fields, collection, *fields))
+        pending = []
+        for record_id, *metadata in rows:
+            current = metadata.pop()
+            project = next((value.strip().casefold() for value in metadata if value and value.strip()), "")
+            if project and project != current:
+                pending.append((record_id, {"project_norm": project}))
+        if not dry_run:
+            for offset in range(0, len(pending), 1000):
+                batch = pending[offset:offset + 1000]
+                self.update(collection, ids=[item[0] for item in batch],
+                            metadatas=[item[1] for item in batch])
+        return len(pending)
 
     def existing_ids(self, collection: str, ids: list[str]) -> set[str]:
         """Return which candidate IDs already exist in a collection.

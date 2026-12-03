@@ -98,7 +98,7 @@ def percentile90(values):
     return sorted(values)[min(len(values) - 1, int(len(values) * 0.9))]
 
 
-def evaluate(engine, queries, cache, pools, excluded):
+def evaluate(engine, queries, cache, pools, excluded, *, replay=None):
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
@@ -106,10 +106,14 @@ def evaluate(engine, queries, cache, pools, excluded):
         cfg.discoveries_collection,
     ])
     cards, identity = catalog(engine, collections)
-    raw_vector, raw_keyword = engine.store.query, engine.keyword_index.search
+    raw_vector, raw_keyword = engine.store.query, engine.keyword_index.search_global
+    collapse = engine._collapse_search_hits
     embed = engine.embedder.embed_query
     vector, keyword = [], []
     embedding_seconds = 0
+    vector_timings = {}
+    keyword_timings = []
+    ranked_keys, eligible_keys = [], []
 
     def cached(query):
         nonlocal embedding_seconds
@@ -120,8 +124,16 @@ def evaluate(engine, queries, cache, pools, excluded):
         return cache[query]
 
     def track_vector(*args, **kwargs):
-        raw = raw_vector(*args, **kwargs)
         col = kwargs["collection"]
+        key = (query, col)
+        start = perf_counter()
+        if replay is not None and key in replay:
+            raw = replay[key]
+        else:
+            raw = raw_vector(*args, **kwargs)
+            if replay is not None:
+                replay[key] = raw
+        vector_timings[col] = perf_counter() - start
         if raw.get("ids"):
             vector.extend(
                 (distance, (col, cid), doc or "", meta or {})
@@ -131,19 +143,34 @@ def evaluate(engine, queries, cache, pools, excluded):
         return raw
 
     def track_keyword(*args, **kwargs):
-        raw = raw_keyword(*args, **kwargs)
+        key = (query, None)
+        start = perf_counter()
+        if replay is not None and key in replay:
+            raw = replay[key]
+        else:
+            raw = raw_keyword(*args, **kwargs)
+            if replay is not None:
+                replay[key] = raw
+        keyword_timings.append(perf_counter() - start)
         keyword.extend(
-            (item["bm25_score"], (item["collection"], item["chunk_id"]),
+            (item["bm25"], (item["collection"], item["chunk_id"]),
              item["content"] or "", item["metadata"] or {})
             for item in raw
         )
         return raw
 
+    def track_collapse(hits, min_score):
+        ranked_keys.extend((hit["collection"], hit["chunk_id"]) for hit in hits)
+        result = collapse(hits, min_score)
+        eligible_keys.extend((hit["collection"], hit["chunk_id"]) for hit in result)
+        return result
+
+    engine._collapse_search_hits = track_collapse
     engine.embedder.embed_query = cached
     engine.store.query = track_vector
-    engine.keyword_index.search = track_keyword
+    engine.keyword_index.search_global = track_keyword
     rows = []
-    for index, item in enumerate(queries):
+    for index, item in queries:
         query, filter_project = item["query"], item["project"]
         start_embedding = embedding_seconds
         start = perf_counter()
@@ -181,7 +208,11 @@ def evaluate(engine, queries, cache, pools, excluded):
                             for key, _ in results[:3])
         row = dict(index=index, **item, topic=topic, identifiers=tokens, singleton=singleton,
                    keys=[key for key, _ in results], results=len(response.results),
-                   search_seconds=elapsed, embedding_seconds=embed_elapsed)
+                   search_seconds=elapsed, embedding_seconds=embed_elapsed,
+                   vector_seconds=dict(vector_timings), keyword_seconds=sum(keyword_timings),
+                   candidate_keys=sorted({key for _, key, _, _ in vector + keyword}),
+                   ranked_keys=list(ranked_keys), eligible_keys=list(eligible_keys),
+                   texts=[result.content for _, result in results[:3]])
         if pools:
             baselines = [(0, key, result.content, result.metadata) for key, result in results]
             row["pools"] = {}
@@ -196,6 +227,14 @@ def evaluate(engine, queries, cache, pools, excluded):
         rows.append(row)
         vector.clear()
         keyword.clear()
+        vector_timings.clear()
+        keyword_timings.clear()
+        ranked_keys.clear()
+        eligible_keys.clear()
+    engine._collapse_search_hits = collapse
+    engine.store.query = raw_vector
+    engine.keyword_index.search_global = raw_keyword
+    engine.embedder.embed_query = embed
     return rows
 
 
@@ -206,7 +245,7 @@ def summarize(rows, gold):
     elapsed = [row["search_seconds"] for row in rows]
     embedding = [row["embedding_seconds"] for row in rows]
     metrics = dict(
-        on_topic_at_5=[mean(topics), len(topics)],
+        on_topic_at_5=[mean(topics) if topics else None, len(topics)],
         identifier_recall_at_6=[sum(ids), len(ids)],
         singleton_in_top_3=[sum(singletons), len(singletons)],
         trimmed=sum(row["results"] < 6 for row in rows),
@@ -216,17 +255,21 @@ def summarize(rows, gold):
     )
     if gold:
         hits = defaultdict(list)
+        indexed = {row["index"]: row for row in rows}
         for label in gold:
+            if label["index"] not in indexed:
+                continue
+            row = indexed[label["index"]]
             grades = {tuple(note["key"]): note["grade"] for note in label["notes"]}
             expected = {key for key, grade in grades.items() if grade == 2}
-            keys = [tuple(key) for key in rows[label["index"]]["keys"]]
-            rows[label["index"]]["unjudged_at_3"] = [key for key in keys[:3] if key not in grades]
+            keys = [tuple(key) for key in row["keys"]]
+            row["unjudged_at_3"] = [key for key in keys[:3] if key not in grades]
             dcg = sum((2 ** grades.get(key, 0) - 1) / log2(rank + 1)
                       for rank, key in enumerate(keys[:6], 1))
             ideal = sum((2 ** grade - 1) / log2(rank + 1)
                         for rank, grade in enumerate(sorted(grades.values(), reverse=True)[:6], 1))
             hits["gold_ndcg_at_6"].append(dcg / ideal)
-            ranks = [rank for rank, key in enumerate(rows[label["index"]]["keys"], 1)
+            ranks = [rank for rank, key in enumerate(row["keys"], 1)
                      if tuple(key) in expected]
             hits["gold_mrr_at_6"].append(1 / min(ranks) if ranks else 0)
             for k in (3, 6):
@@ -235,16 +278,100 @@ def summarize(rows, gold):
     return metrics
 
 
+def gold_outcomes(rows, gold):
+    labels = {label["index"]: label for label in gold}
+    subsets = {name: [row for row in rows if row["index"] in labels and row["index"] % 2 == parity]
+               for name, parity in (("even", 0), ("odd", 1))}
+    outcomes = {}
+    for name, group in subsets.items():
+        if group:
+            outcomes[name] = {key: value for key, value in summarize(group, gold).items()
+                              if key.startswith("gold_")}
+    return outcomes
+
+
+def calibrate(engine, queries, cache, excluded, gold):
+    """Select settings using only gold queries with even fixture indices."""
+    even = {label["index"] for label in gold if label["index"] % 2 == 0}
+    subset = [(index, query) for index, query in queries if index in even]
+    candidate_cache, trials = {}, {}
+    config = engine.config
+    # Fixed starting point from the pre-calibration design.
+    current = (0.45, 2, 0.55)
+
+    def test(settings):
+        if settings not in trials:
+            config.search_min_cosine, config.search_min_matched_terms, config.search_vector_weight = settings
+            config.search_keyword_weight = 1 - config.search_vector_weight
+            rows = evaluate(engine, subset, cache, False, excluded, replay=candidate_cache)
+            scores = {key: value for key, value in summarize(rows, gold).items() if key.startswith("gold_")}
+            # Count labelled candidates that survive the relevance floor independently of rank.
+            from knowledgeforge.core.ranking import terms
+            labels = {label["index"]: {tuple(note["key"]) for note in label["notes"] if note["grade"] == 2}
+                      for label in gold}
+            kept = possible = 0
+            for row in rows:
+                text = terms(row["query"])
+                required = min(settings[1], max(1, len(text)))
+                candidates = {}
+                for (query, collection), payload in candidate_cache.items():
+                    if query != row["query"]:
+                        continue
+                    if collection is None:
+                        for item in payload:
+                            candidates.setdefault((item["collection"], item["chunk_id"]),
+                                                  (None, terms(item["content"])))
+                    elif payload.get("ids"):
+                        for cid, doc, distance in zip(payload["ids"][0], payload["documents"][0],
+                                                      payload["distances"][0]):
+                            candidates[collection, cid] = (1 - distance, terms(doc or ""))
+                for key in labels[row["index"]] & candidates.keys():
+                    cosine, matched = candidates[key]
+                    possible += 1
+                    kept += (cosine is not None and cosine >= settings[0]) or len(text & matched) >= required
+            scores["floor_kept"] = kept
+            scores["floor_available"] = possible
+            trials[settings] = scores
+        return trials[settings]
+
+    def merit(settings):
+        scores = test(settings)
+        keep = scores["floor_kept"] / max(1, scores["floor_available"])
+        return keep >= 0.95, scores["gold_ndcg_at_6"], scores["gold_mrr_at_6"]
+
+    def neighbors(center, dimension, step):
+        for delta in (-step, 0, step):
+            settings = list(center)
+            settings[dimension] = (int(settings[dimension] + delta) if dimension == 1
+                                   else round(settings[dimension] + delta, 2))
+            if dimension != 1 or settings[dimension] >= 1:
+                yield tuple(settings)
+
+    for dimension, step in enumerate((0.05, 1, 0.10)):
+        current = max(neighbors(current, dimension, step), key=lambda trial: (merit(trial), trial == current))
+    sensitivity = [
+        {"settings": settings, "metrics": test(settings)}
+        for dimension, step in enumerate((0.05, 1, 0.10))
+        for settings in neighbors(current, dimension, step)
+    ]
+    return {"selected": current, "sensitivity": sensitivity,
+            "trials": [{"settings": settings, "metrics": metrics} for settings, metrics in trials.items()]}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=CORPUS)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pools", action="store_true")
+    parser.add_argument("--calibrate", action="store_true")
+    parser.add_argument("--unjudged", type=Path)
     args = parser.parse_args()
     try:
         path = data_path(args.data_dir)
-        for output in (args.cache, args.output):
+        for output in (args.cache, args.output, args.unjudged):
+            if output is None:
+                continue
             if output.resolve().is_relative_to(LIVE.resolve()):
                 raise ValueError("Place cache and reports outside the live data tree")
     except ValueError as exc:
@@ -260,7 +387,7 @@ def main():
     print("Keyword rows before:", counts(), flush=True)
     engine = KnowledgeForgeEngine(config)
     print("Keyword rows after:", counts(), flush=True)
-    queries = json.loads((FIXTURES / "search_eval_queries.json").read_text())
+    queries = list(enumerate(json.loads((FIXTURES / "search_eval_queries.json").read_text())))
     gold_path = FIXTURES / "search_eval_gold.json"
     gold = json.loads(gold_path.read_text()) if gold_path.exists() and not args.pools else []
     if gold and (len(gold) != 25 or len({label["index"] for label in gold}) != 25
@@ -271,12 +398,42 @@ def main():
     excluded = {(collection, key)
                 for collection, keys in json.loads((path / PRUNED).read_text()).items()
                 for key in keys}
+    if args.calibrate:
+        report = calibrate(engine, queries, model_cache, excluded, gold)
+        args.output.write_text(json.dumps(report, indent=2))
+        args.cache.write_text(json.dumps(cache))
+        print(json.dumps(report["selected"]))
+        verify()
+        return
     rows = evaluate(engine, queries, model_cache, args.pools, excluded)
     metrics = summarize(rows, gold) if not args.pools else {}
     metrics["excluded_corpus_notes"] = len(excluded)
     metrics["cutoff"] = CUTOFF
     args.cache.write_text(json.dumps(cache))
-    args.output.write_text(json.dumps({"metrics": metrics, "queries": rows}, indent=2))
+    if args.unjudged:
+        unjudged = []
+        for row in rows:
+            text_by_key = dict(zip(row["keys"][:3], row["texts"]))
+            for key in row.get("unjudged_at_3", []):
+                unjudged.append({"index": row["index"], "query": row["query"],
+                                 "key": key, "text": text_by_key[key]})
+        args.unjudged.write_text(json.dumps(unjudged, indent=2))
+    labels = {label["index"]: label for label in gold}
+    for row in rows:
+        row.pop("texts")
+        candidates = set(row.pop("candidate_keys"))
+        ranked = set(row.pop("ranked_keys"))
+        eligible = row.pop("eligible_keys")
+        if row["index"] in labels:
+            row["grade2_stages"] = [
+                {"key": key, "retrieved": tuple(key) in candidates,
+                 "ranked": tuple(key) in ranked,
+                 "eligible_rank": eligible.index(tuple(key)) + 1 if tuple(key) in eligible else None}
+                for key in (note["key"] for note in labels[row["index"]]["notes"] if note["grade"] == 2)
+            ]
+    args.output.write_text(json.dumps({
+        "metrics": metrics, "gold_split": gold_outcomes(rows, gold), "queries": rows,
+    }, indent=2))
     print(json.dumps({key: val for key, val in metrics.items() if key != "result_counts"}, indent=2))
     verify()
 
