@@ -814,3 +814,52 @@ Then run:
 
 The snapshot verified all 39 files after both the real and no-answer
 replays.
+
+### M5a/5e revision 3
+
+FastMCP dispatches tool bodies into an eight-worker limit. The pooled
+HTTPX client admits eight concurrent connections. The embedded engine
+backend serializes tool bodies with its own lock. The 22 client-visible
+tool definitions matched the pre-threading snapshot byte for byte,
+including input and return schemas. The full suite passed 118 tests with
+the same four TestClient warnings.
+
+The scratch two-session probe used a two-second ingest. The second MCP
+session's search completed in 36.6 ms while ingest was in flight. Its
+warm standalone calls took 34.2 and 25.5 ms. Before the fix, the same
+synthetic ingest delayed the MCP search by 2,064 ms. Inline dispatch
+also exists in the current live MCP implementation and predates the
+API backend.
+
+| Scratch measurement | Revision 2 | Revision 3 |
+|---|---:|---:|
+| Eight REST searches, sequential / parallel wall | 2.29 / 1.77 s | 2.30 / 2.15 s |
+| Health under 12 REST searches, median / max | 107 / 1,192 ms | 124 / 1,957 ms |
+| One MCP session, p50 / p90 | 357 / 589 ms | 452 / 829 ms |
+| Four MCP sessions, p50 / p90 | 1,300 / 1,906 ms | 1,300 / 2,180 ms |
+
+All 450 soak calls passed. Client p50/p90 includes 331/580 ms of
+engine latency with one session and 860/1,567 ms with four sessions,
+when measured independently at the engine. The API log shows up to
+four overlapping engine calls, compared with one in the single-session
+cohort. The wall-clock tail under four sessions remains. The slowest
+health sample spent 1,917 ms in the parity handler, including 1,719 ms
+in keyword counts and 197 ms in vector metadata counts. The whole
+API request took 1,924 ms. Worker-pool queuing accounts for at most
+the 7 ms before and after the handler inside the API.
+
+The frozen corpus was reset, cutoff-pruned, reconciled, then normalized
+without M4b. All 70 ranked lists matched M4. The paired HTTP replay
+returned identical ordered refs and confidence on all 70 queries.
+All 20 no-answer queries returned empty / low. Cached engine p50/p90
+was 0.342/0.531 s and embedding lookup was 0.002/0.003 ms.
+The snapshot verified all 39 files. As before, only the scratch API
+PID (2973258) held Chroma while MCP (2973259) accepted calls. REST and
+MCP logs contained no failures.
+
+Use the revision 2 commands with `m5a-rev3-ranked.json` and
+`m5a-rev3-hop.py`. The latter runs the planner's soak with added health
+timing and produces `m5a-rev3-hop.stdout`, `m5a-rev3-services.log` and
+`m5a-rev3-hop.json` in the audit directory. Run the separate synthetic
+probe with `"$python" "$audit/m5a-rev3-mcp-blocking-probe.py"`.
+No live changes were made.
