@@ -899,3 +899,39 @@ legs. Engine p50/p90 was 2.269/14.444 s, and embedding p50/p90 was
 0.573/0.750 s. The remaining nonempty searches after the first had
 engine p50/p90 1.049/4.224 s. The cutover probe window and the
 planner's post-deploy soak are excluded from the real-agent watch.
+
+
+## M3 hotfix — project-filtered vector fallback
+
+A failed project-filtered vector leg retries once with the project
+predicate removed, keeping the other filters and using
+`max(max_results * 20, 100)` candidates. The original error remains in
+the query log with `fallback: unfiltered`. The retry filters candidates
+using their project metadata before fusion. The relevance floor is
+unchanged.
+
+On the frozen corpus, all 70 original ranked lists and quality
+measures matched M4. The eight additional fixture queries have no gold
+labels. All seven vector-backed probes returned memory cards with
+cosine similarities, and every new probe recorded the fallback
+marker. The `supabase-admin` sentinel had six raw BM25 card candidates
+and returned no results. Its top card matched all nine terms, but
+only `recreate` was informative. Its IDF share was 0.181 against the
+0.25 threshold. In the absence of a vector, the floor can reject a
+card that matches every term when the terms occur widely in the
+corpus. The sentinel should return cards with similarities and no
+fallback marker after repair.
+
+The full suite passed 119 tests with four existing TestClient
+deprecation warnings. The 39-file snapshot verified after the replay.
+Reproduce by resetting the frozen corpus, reconciling and normalizing
+project metadata, then running the standard evaluator with
+`emb-cache-hotfix.json` and `hotfix-ranked.json`. The private audit
+script `hotfix-check.py` compares the original 70 and logs the eight
+memory-card probes by project.
+
+Chroma 1.4.1 embedding gets isolated 63 missing vectors among the ten
+failing card filters. Two of the six records moved by the proposed
+fill-map aliases already lacked embeddings. This accounts for the
+post-migration failure with a single store owner and leaves M4b held
+until data repair and replay.

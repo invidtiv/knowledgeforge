@@ -596,17 +596,34 @@ class KnowledgeForgeEngine:
                     ): name for name in vector_collections
                 }
                 for future, name in vector_jobs.items():
+                    used_fallback = False
                     try:
                         raw = future.result()
                     except Exception as exc:
-                        event["errors_json"].append({"leg": "vector", "collection": name,
-                                                     "type": type(exc).__name__})
+                        error = {"leg": "vector", "collection": name, "type": type(exc).__name__}
+                        event["errors_json"].append(error)
                         logger.warning("Vector search failed for collection '%s': %s", name, exc)
-                        continue
+                        if not project:
+                            continue
+                        error["fallback"] = "unfiltered"
+                        try:
+                            raw = self.store.query(
+                                collection=name, query_embedding=query_embedding,
+                                n_results=max(max_results * 20, 100),
+                                where=self._build_where_filter(name, None, tags, language, category, confirmed_only),
+                            )
+                        except Exception as retry_exc:
+                            error["fallback_error"] = type(retry_exc).__name__
+                            logger.warning("Vector search fallback failed for collection '%s': %s", name, retry_exc)
+                            continue
+                        used_fallback = True
+
                     if raw.get("ids"):
                         for chunk_id, content, metadata, distance in zip(
                             raw["ids"][0], raw["documents"][0], raw["metadatas"][0], raw["distances"][0]
                         ):
+                            if used_fallback and not self._metadata_matches_project(metadata or {}, project):
+                                continue
                             vector_hits.append({
                                 "collection": name, "chunk_id": chunk_id, "content": content or "",
                                 "metadata": metadata or {}, "cosine": 1.0 - float(distance),

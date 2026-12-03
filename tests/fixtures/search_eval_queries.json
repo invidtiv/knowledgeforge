@@ -348,5 +348,46 @@
     "query": "CATS data consent dialog tap does not dismiss wide layout Linux stations",
     "project": "fill-map",
     "source_date": "2026-12-02"
+  },
+  {
+    "query": "LinkedIn drafts ready for calendar and rejected status",
+    "project": "WellnessReachAI",
+    "source_date": null
+  },
+  {
+    "query": "Brand shortBio truncates at 500 chars",
+    "project": "WellnessReachAI",
+    "source_date": null
+  },
+  {
+    "query": "GPT memorycards wrapper endpoint contract",
+    "project": "knowledgeforge",
+    "source_date": null
+  },
+  {
+    "query": "Backend compiles email design_json to HTML and text",
+    "project": "quintessence-floryne",
+    "source_date": null
+  },
+  {
+    "query": "AIChat plugin doctor migrated groupAllowFrom schema fix",
+    "project": "openclaw",
+    "source_date": null
+  },
+  {
+    "query": "ES5 Telegram WebView compatibility no innerHTML",
+    "project": "MiniNavimoe",
+    "source_date": null
+  },
+  {
+    "query": "Supabase Admin deploy requires Docker image rebuild and recreate",
+    "project": "supabase-admin",
+    "source_date": null,
+    "sentinel": "Six raw keyword candidates and a fallback marker before repair; the floor may return no results. After repair, expect card similarities and no fallback marker."
+  },
+  {
+    "query": "Agent status endpoint is a global singleton",
+    "project": "Veritas Kanban",
+    "source_date": null
   }
 ]
