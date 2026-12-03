@@ -750,3 +750,67 @@ waited 2,064 ms. Reproduce with `"$python" "$audit/m5a-mcp-blocking-probe.py"`.
 The same head-of-line blocking therefore remains at MCP dispatch.
 The prior disconnected benchmarks were watchdog kills, confirmed by its
 journal for both PIDs. No live changes were made.
+
+## M4b — approved project aliases, blocked on the frozen corpus
+
+The 65-key case-folded map uses `TailAgent` as canonical. The approved
+config draft is in the private audit directory as
+`m4b-approved-config.patch`, outside the active deploy branch.
+`m4b-alias-counts.md` records the registry, vector and keyword counts
+by observed spelling. The corpus was reset, cutoff-pruned, reconciled
+and project-normalized before the alias migration.
+
+Dry run and apply both counted 494 registry rows, 5,019 vector rows
+(3,676 conversations, 80 discoveries, 2 facts and 1,261 memory cards)
+and 5,777 keyword rows. A second dry run was zero throughout. Search
+under each former TailAgent spelling returned the same ordered card
+IDs. Targeted searches filtered by `agent-bridge-II` retrieved an
+anchor record from each of the three pre-migration spellings. The
+anchor check uses the stored record's vector. The quality replay uses
+the existing query embedding cache.
+
+The distinct registry/vector spelling count moved from 216 to 155
+against 154 expected. The one residual spelling is `WellnessReach AI`
+on 12 vectors in the disabled `documents` collection. The migration
+intentionally excludes disabled vector collections. These rows had
+zero remaining keyword and registry occurrences.
+
+| Quality measure | M5a rev 2 | M4b |
+|---|---:|---:|
+| On-topic share returned / fixed top five | 0.822 / 0.790 | 0.822 / 0.790 |
+| Identifier recall@6 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6 | 0.960 | 0.880 |
+| Gold recall@3 | 0.867 | 0.747 |
+| Gold recall@6 | 0.967 | 0.840 |
+| nDCG@6 | 0.885 | 0.764 |
+| Trimmed queries / returned slots | 6 / 400 | 6 / 400 |
+| No-answer probes empty and low | 20/20 | 20/20 |
+| Cached search time p50/p90 (s) | 0.307 / 0.458 | 0.351 / 0.621 |
+
+Thirty ranked lists changed, all filtered to `fill-map`. The top three
+changed on 22 of those. Across the 33 fill-map queries, discoveries
+increased from 126 to 180 slots and cards fell from 72 to 18.
+Grade-2 ranks changed for fixture indices 8, 9, 17, 26 and 27.
+The exact per-query lists are in `m4b-ranking-diff.json`.
+Both the ranking gate and the full-inventory count gate missed.
+No alias row was removed or altered to improve the score. No live
+change was made.
+
+To reproduce, use the standard Phase 5 reset, reconcile and normalize
+commands, apply `m4b-approved-config.patch` to the worktree and set
+`KNOWLEDGEFORGE_CONFIG="$audit/m4b-corpus.yaml"` for the migration.
+Then run:
+
+```bash
+"$python" "$audit/m4b-inventory.py" before
+"$python" -m knowledgeforge.interfaces.cli index migrate-aliases
+"$python" -m knowledgeforge.interfaces.cli index migrate-aliases --apply
+"$python" -m knowledgeforge.interfaces.cli index migrate-aliases
+"$python" "$audit/m4b-inventory.py" after
+"$python" scripts/search_eval/run_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m4b-ranked.json"
+"$python" scripts/search_eval/floor_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m4b-negatives.json"
+```
+
+The snapshot verified all 39 files after both the real and no-answer
+replays.
