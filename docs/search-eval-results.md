@@ -977,3 +977,8 @@ Commands are the M4b sequence above with a repaired corpus as its input,
 `emb-cache-hotfix.json` for the 78-query replay. The audit directory
 contains `m4b-rev2-alias-counts.md`, `m4b-rev2-ranking-diff.json`,
 and dry-run, apply, post-apply and vector-inventory results.
+
+The planner judged both newly visible fixture-16 cards grade 1. With
+those judgments applied to both frozen outputs, graded nDCG@6 is
+0.882946 before migration and 0.888879 after. Grade-2 MRR and recall
+remain identical. The alias migration was approved on that basis.
