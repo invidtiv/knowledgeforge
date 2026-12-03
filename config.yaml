@@ -19,8 +19,6 @@ project_paths:
     name: Navimoe
   - path: /home/bsdev/BS/Remote-Sync
     name: Remote-Sync
-  - path: /home/bsdev/BS/ScraptRunBot
-    name: ScraptRunBot
   - path: /home/bsdev/BS/SentryOG
     name: SentryOG
   - path: /home/bsdev/BS/bouncycollection
@@ -55,14 +53,34 @@ project_paths:
     name: bstimer
   - path: /home/bsdev/BS/bsviewer
     name: bsviewer
-  - path: /home/bsdev/BS/bsvmadminbot
-    name: bsvmadminbot
   - path: /home/bsdev/BS/supabase-admin
     name: supabase-admin
   - path: /home/bsdev/BS/supabase-schema-viz
     name: supabase-schema-viz
   - path: /home/bsdev/TS/wellnessreachai
     name: WellnessReachAI
+  - path: /home/bsdev/BS/fill-map
+    name: fill-map
+  - path: /home/bsdev/BS/fill-map-hub
+    name: fill-map-hub
+  - path: /home/bsdev/BS/battlesim
+    name: battlesim
+  - path: /home/bsdev/BS/battleintel
+    name: battleintel
+  - path: /home/bsdev/BS/bsbuilds
+    name: bsbuilds
+  - path: /home/bsdev/BS/bslink
+    name: bslink
+  - path: /home/bsdev/BS/bsgazette
+    name: bsgazette
+  - path: /home/bsdev/BS/bsclaim
+    name: bsclaim
+  - path: /home/bsdev/BS/thevault
+    name: thevault
+  - path: /home/bsdev/BS/remote-play/app
+    name: remote-play
+  - path: /home/bsdev/BS/agent-bridge-II
+    name: TailAgent
 
 # Embedding
 embedding_provider: openrouter

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 from types import SimpleNamespace
 
@@ -287,6 +288,32 @@ def test_documents_disabled_project_scan_ignores_markdown_files() -> None:
 
         assert scanned["markdown"] == []
         assert scanned["code"] == [f"{project_dir}/app.py"]
+
+
+def test_git_project_scan_excludes_untracked_and_missing_files(tmp_path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "nested").mkdir()
+    (tmp_path / ".cache").mkdir()
+    tracked = ("tracked file.py", "nested/tracked.py", "missing.py", ".cache/ignored.py")
+    for name in (*tracked, "nested/untracked.py", "untracked.py"):
+        (tmp_path / name).write_text("print('ok')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-f", "--", *tracked], check=True)
+    (tmp_path / "missing.py").unlink()
+
+    engine = KnowledgeForgeEngine.__new__(KnowledgeForgeEngine)
+    engine.config = KnowledgeForgeConfig(
+        data_dir=str(tmp_path / "data"),
+        documents_enabled=False,
+        ignore_patterns=[".cache"],
+        code_extensions=[".py"],
+    )
+
+    scanned = engine._scan_project_files(str(tmp_path), "project")
+
+    assert set(scanned["code"]) == {
+        str(tmp_path / "tracked file.py"),
+        str(tmp_path / "nested/tracked.py"),
+    }
 
 
 def test_project_batch_clamps_stale_markdown_progress() -> None:

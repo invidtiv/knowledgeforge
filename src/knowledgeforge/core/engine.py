@@ -9,6 +9,7 @@ import time
 import json
 import logging
 import os
+import subprocess
 import re
 import sqlite3
 from collections import Counter
@@ -255,24 +256,30 @@ class KnowledgeForgeEngine:
         markdown_files: list[str] = []
         code_files: list[str] = []
 
-        for dirpath, dirnames, filenames in os.walk(project_path):
-            current = Path(dirpath)
-            dirnames[:] = sorted(
-                d
-                for d in dirnames
-                if not self._should_ignore_project_path(current / d, root, ignore_patterns)
+        if (root / ".git").exists():
+            tracked = subprocess.check_output(
+                ["git", "-C", str(root), "ls-files", "-z", "--cached", "--deduplicate"]
             )
+            paths = [root / os.fsdecode(entry) for entry in tracked.split(b"\0") if entry]
+            paths = [path for path in paths if not path.is_symlink() and path.is_file()]
+        else:
+            paths = []
+            for dirpath, dirnames, filenames in os.walk(root):
+                current = Path(dirpath)
+                dirnames[:] = sorted(
+                    name for name in dirnames
+                    if not self._should_ignore_project_path(current / name, root, ignore_patterns)
+                )
+                paths.extend(current / name for name in sorted(filenames))
 
-            for fname in sorted(filenames):
-                file_path = current / fname
-                if self._should_ignore_project_path(file_path, root, ignore_patterns):
-                    continue
-
-                ext = file_path.suffix.lower()
-                if not override.skip_markdown and ext in obsidian_exts:
-                    markdown_files.append(str(file_path))
-                elif not override.skip_code and ext in code_exts:
-                    code_files.append(str(file_path))
+        for file_path in paths:
+            if self._should_ignore_project_path(file_path, root, ignore_patterns):
+                continue
+            ext = file_path.suffix.lower()
+            if not override.skip_markdown and ext in obsidian_exts:
+                markdown_files.append(str(file_path))
+            elif not override.skip_code and ext in code_exts:
+                code_files.append(str(file_path))
 
         return {
             "markdown": markdown_files,
