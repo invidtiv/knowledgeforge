@@ -402,6 +402,24 @@
         ],
         "reason": "Explains primary drain and station preflight refusal conditions during updates.",
         "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_183592ed09067dbf9bf81cb2"
+        ],
+        "reason": "Lists the five parker tmux windows, the process host, and how to attach during a restart.",
+        "grade": 1,
+        "judged_by": "planner"
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_c2c470d180d80f94c4027c7f"
+        ],
+        "reason": "Records restart order and the requirement to activate the Python environment before starting the process.",
+        "grade": 1,
+        "judged_by": "planner"
       }
     ]
   },
