@@ -1536,3 +1536,114 @@ empty with all 20 low-confidence. Returned and fixed on-topic share
 rose from 0.829 to 0.838. The no-regression gate failed, so documents
 remain disabled. The audit directory's `m5bd2-d4-ranking-diff.json`
 contains the changed results.
+
+## M5b/5d rev 2
+
+The scanner, watcher, single-file intake and reconciliation use the
+same test exclusion patterns. Projects can replace the default list
+via `project_ingest_overrides.<project>.code_test_patterns`. The
+default search reserves slots for notes after the relevance floor,
+keeps fused order and can fill unused slots with code. Explicit
+collections bypass the rule. The replay used the production
+`search_knowledge` default collection scope and selection behavior.
+
+Reconciliation removed 1,232 indexed files and 18,449 chunks from
+both indexes, and wrote zero replacement chunks. The eligible scan
+contains 3,997 files, of which 2,883 produced indexed chunks. There
+are 20,606 chunks and 17,524,575 UTF-8 bytes of chunk text. A repeat
+queue call reported idle. Fresh inventory and keyword comparison
+reported zero missing vectors and zero discrepancies.
+
+| Project | Indexed files removed | Chunks removed |
+|---|---:|---:|
+| BShotline | 4 | 47 |
+| Bshome | 28 | 68 |
+| MiniNavimoe | 1 | 2 |
+| Remote-Sync | 7 | 15 |
+| SentryOG | 169 | 2,517 |
+| TailAgent | 47 | 55 |
+| battleintel | 3 | 22 |
+| battlesim | 23 | 387 |
+| bs_alert_bot | 13 | 157 |
+| bsbuilds | 5 | 38 |
+| bsclaim | 22 | 204 |
+| bsdeals | 8 | 8 |
+| bsemulatorcontroler | 7 | 105 |
+| bsgazette | 26 | 217 |
+| bshomebot | 18 | 154 |
+| bskillcount | 7 | 378 |
+| bslauncher | 3 | 4 |
+| bslink | 14 | 44 |
+| bslogs | 1 | 2 |
+| bsringall | 1 | 24 |
+| bssentrylistenner | 7 | 80 |
+| bstimer | 2 | 26 |
+| fill-map | 627 | 13,002 |
+| fill-map-hub | 30 | 30 |
+| remote-play | 150 | 812 |
+| supabase-admin | 9 | 51 |
+
+All other projects had zero indexed-file removals.
+
+| Measure | M4b reference | Method-complete | Rev 2 |
+|---|---:|---:|---:|
+| Returned / fixed on-topic share | 0.812 / 0.781 | 0.829 / 0.829 | 0.854 / 0.838 |
+| Identifier recall@6 | 29/29 | 28/29 | 29/29 |
+| Fact or runbook in top 3 | 0/26 | 0/26 | 0/26 |
+| Gold MRR@6 | 0.960 | 0.940 | 0.940 |
+| Gold recall@3 | 0.867 | 0.773 | 0.793 |
+| Gold recall@6 | 0.967 | 0.940 | 0.933 |
+| Graded nDCG@6 | 0.888879 | 0.797957 | 0.813199 |
+| Empty, low-confidence negatives | 20/20 | 17/20 | 17/20 |
+
+Scores use the existing judgments. The 15 unjudged top-three results
+for positive gold queries, 12 of them code, are in
+`m5bd3-unjudged-gold.json` with their full text, rank and source.
+No labels were added.
+
+| Collection | Top 3 reference | Top 3 method | Top 3 rev 2 | Top 6 reference | Top 6 method | Top 6 rev 2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Code | 5 | 50 | 35 | 14 | 118 | 69 |
+| Discoveries | 152 | 117 | 130 | 274 | 204 | 238 |
+| Memory cards | 49 | 39 | 41 | 111 | 82 | 92 |
+| Facts | 0 | 0 | 0 | 1 | 0 | 1 |
+
+All six symbol probes still returned the expected file. Code-only
+and default ranks, respectively, were placer 1/1, allocator 1/2,
+remote-play newWebRTCAPI 1/1, TailAgent 1/1, bsgazette method 1/1
+and remote-play governorLoop method 1/1.
+
+Fixture 6's account-scan screenshot discovery
+`discovery_4b2f9ce2-cdee-4225-9321-9046ac3c9603` held the
+`stuck_reports` note match. The method-complete run shifted it from
+fused rank 2 to rank 8 and out of the result list. Code entered at
+ranks 1, 3 and 4, led by `placer.py` and followed by
+`test_placer_stuck_screen.py` and `test_promote_dispatch.py`.
+The parser's `placer.py` hit also mentions `stuck_reports`; the
+identifier measure tracks the frozen note match. In rev 2 the test
+files are gone, and the original discovery returned at rank 6.
+
+The same three negative probes still returned low-confidence hits.
+“Unity shader graph dissolve effect” returned a battlesim
+`battle_neutral.h` chunk matching `effect` and `graph`.
+“income tax deduction home office rules” returned a quiet-systems
+memory card matching `income` and `rules`.
+“stripe webhook signature verification” returned two parts of
+fill-map `Placer._prepare_fillmap_account_once`, both matching
+`signature` and `verification`. The full returned texts and
+matched terms are in `m5bd3-probe-diagnostics.json`.
+
+A fresh code-only size proof used the exact 20,606 reconciled
+IDs. The vector directory took 131,984,464 bytes or 6,405 bytes
+per vector, below the 204,411,520-byte ceiling. The in-place
+deletion trial retained 249,039,972 bytes because Chroma kept
+the allocated segment. The ranking measurements used the
+reconciled corpus. Both inventories found zero missing vectors.
+
+The full warm vector self-test took 9.19 s and its parity sample
+took 101 ms, for 0.423% sampler duty. All 36 code project filters
+passed. Scratch started listening in 2.74 s, reached `ok` in
+14.63 s and served searches in 1.96 s during warm-up and 0.72 s
+afterward. Health under 12 searches took 60 ms median and 232 ms
+maximum. The suite passed 146 tests with four existing warnings.
+The live rebuild is held for review of the unjudged results.
