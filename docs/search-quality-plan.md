@@ -269,6 +269,9 @@ To do
 5b. Rebuild the code index
 - [ ] With services stopped and a backup taken, drop and rebuild the `codebase` collection from the approved project list (re-embedding about 8,000 chunks; cost is small, confirm against current pricing before running).
 
+5c–5g first item
+- [ ] Cache health parity for at least 60 seconds between refreshes. Serve the cached value and keep parity counting off the health request path.
+
 5c. Watcher
 - [ ] Match ignore patterns on path components, reusing the logic in `engine._should_ignore_project_path`.
 - [ ] Add `.cache` to `ignore_patterns`.

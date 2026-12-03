@@ -353,3 +353,7 @@ Per-call payloads and headers stay local to each request. When using
 the explicit engine backend, one lock serializes the tool bodies
 inside that process. The lock does not coordinate ownership with the
 REST API or other embedded MCP processes.
+
+On the frozen corpus the API sustained roughly three searches per second
+across four MCP sessions. Concurrent requests avoid blocking behind a
+single slow tool, while CPU contention still raises per-call latency.
