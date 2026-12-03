@@ -11,7 +11,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Records the deployed coturn relay, its listener and agent-side relay routing."
+        "reason": "Records the deployed coturn relay, its listener and agent-side relay routing.",
+        "grade": 2
       },
       {
         "key": [
@@ -22,7 +23,32 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains how remote-play clients obtain coturn credentials and how the client identifies relayed WebRTC connections."
+        "reason": "Explains how remote-play clients obtain coturn credentials and how the client identifies relayed WebRTC connections.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_9e565694-60b9-4f6f-98d7-6bd8081d8208"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Records the coturn rollout scope and relay design review.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_634e7e53-ae17-4024-b3d9-279a4635925d"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Describes the pre-deployment coturn implementation and configuration.",
+        "grade": 1
       }
     ]
   },
@@ -38,7 +64,19 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Describes the Windows Electron package, embedded web build, and native browser sign-in callback."
+        "reason": "Describes the Windows Electron package, embedded web build, and native browser sign-in callback.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_9c433837-96a8-42dc-bdce-e4c6dc8d89d9"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Gives prior web-client architecture and release context for the surface bundled by Electron.",
+        "grade": 1
       }
     ]
   },
@@ -54,7 +92,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains how local ICE candidates are offered and which interface or CIDR restrictions prevent LAN direct connections."
+        "reason": "Explains how local ICE candidates are offered and which interface or CIDR restrictions prevent LAN direct connections.",
+        "grade": 2
       },
       {
         "key": [
@@ -65,7 +104,20 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Records the agent configuration changes and verification across all four LAN-direct hosts."
+        "reason": "Records the agent configuration changes and verification across all four LAN-direct hosts.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_82bcc9d3-9ffd-47f0-921e-8eae7ca26539"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Records which ICE interfaces and CIDRs enabled LAN direct on BIG.",
+        "grade": 1
       }
     ]
   },
@@ -81,7 +133,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Describes the recorded launcher_state fields, BSLauncher ping snapshots and attributed causes."
+        "reason": "Describes the recorded launcher_state fields, BSLauncher ping snapshots and attributed causes.",
+        "grade": 2
       },
       {
         "key": [
@@ -92,7 +145,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains how the launch-observation helper attaches a record to launcher_state for selected serials."
+        "reason": "Explains how the launch-observation helper attaches a record to launcher_state for selected serials.",
+        "grade": 2
       },
       {
         "key": [
@@ -103,7 +157,56 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains when the placer sends OPEN_CATS_ACCOUNT_SYNC and how the launcher recovers a stuck restore."
+        "reason": "Explains when the placer sends OPEN_CATS_ACCOUNT_SYNC and how the launcher recovers a stuck restore.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_67da60a539892407058a4a5c"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Explains the launch_verify outcome returned by the sync-open command.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_7c7eb7850c52e13a7c0ae1a5"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Documents the ping broadcast and the state it checks.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_871af5d4484e56ee26dbaed1"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Gives the schema for ping fields used by launch diagnostics.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_26c4c202-2b19-4541-9e81-4ac8076fced3"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Explains how the placer acts on the launcher reply before gathering evidence.",
+        "grade": 1
       }
     ]
   },
@@ -120,7 +223,8 @@
           "keyword-only",
           "vector-only"
         ],
-        "reason": "Explains how a durable pending result blocks device claims and the expiry limits that prevent indefinite idling."
+        "reason": "Explains how a durable pending result blocks device claims and the expiry limits that prevent indefinite idling.",
+        "grade": 2
       },
       {
         "key": [
@@ -132,7 +236,8 @@
           "keyword-only",
           "vector-only"
         ],
-        "reason": "Explains the fix that moves frame upload off the completion delivery path."
+        "reason": "Explains the fix that moves frame upload off the completion delivery path.",
+        "grade": 2
       },
       {
         "key": [
@@ -144,7 +249,32 @@
           "keyword-only",
           "vector-only"
         ],
-        "reason": "Identifies the result_pending assignment hold and the coordinator timeout that releases the device."
+        "reason": "Identifies the result_pending assignment hold and the coordinator timeout that releases the device.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_583e7b3c-e9f3-45d3-b214-d7bfe8e28046"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Documents the station idle incident and the two paths that produced pending delivery rows.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_cb3cc033325ab64f10c265b3"
+        ],
+        "pools": [
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Summarizes the original undelivered-result incident and deployed fix.",
+        "grade": 1
       }
     ]
   },
@@ -159,7 +289,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Traces lease expiry through self-fencing and identifies why in-flight prepare continued."
+        "reason": "Traces lease expiry through self-fencing and identifies why in-flight prepare continued.",
+        "grade": 2
       },
       {
         "key": [
@@ -169,7 +300,19 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Describes the revision checks and stand-down behavior added to stop in-flight prepare after fencing."
+        "reason": "Describes the revision checks and stand-down behavior added to stop in-flight prepare after fencing.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_b1a50105b440e1dc531d803a"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Describes a related hand-back allocation wedge with devices idle after an account returns to pending.",
+        "grade": 1
       }
     ]
   },
@@ -184,7 +327,55 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Gives the verified pause, claim drain, tmux restart and resume procedure for the FillMap primary."
+        "reason": "Gives the verified pause, claim drain, tmux restart and resume procedure for the FillMap primary.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_5eb7c9047e6b1d90ac1f0905"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Gives the tmux pane command needed for the primary scheduler restart.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_332cdf804339a918c79f8aad"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Maps primary services to tmux panes.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_420f967757a80c825bcb53ad"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Distinguishes how calibration-only and code deploys reach stations.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_a482e0aaa53bef761ad07959"
+        ],
+        "pools": [
+          "baseline"
+        ],
+        "reason": "Explains primary drain and station preflight refusal conditions during updates.",
+        "grade": 1
       }
     ]
   },
@@ -199,7 +390,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Audits the push, batching and allocation proposals against observed pickup delays and live scheduler behavior."
+        "reason": "Audits the push, batching and allocation proposals against observed pickup delays and live scheduler behavior.",
+        "grade": 2
       },
       {
         "key": [
@@ -209,7 +401,41 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Records what changed in dispatch priorities, device claim checks and the coordinator overhaul."
+        "reason": "Records what changed in dispatch priorities, device claim checks and the coordinator overhaul.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_7df9b339-a73b-49d8-b887-94476db1d080"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Describes the earlier coordinator tick and claim handoff.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_d891b3a4-227d-48f2-84cd-52efe837bed6"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Documents an earlier allocator fix relevant to slow pickup across unified jobs.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_35818f284d64bc22da8fbc4c"
+        ],
+        "pools": [
+          "baseline"
+        ],
+        "reason": "Identifies an earlier supply truncation case that left unpinned work waiting.",
+        "grade": 1
       }
     ]
   },
@@ -225,7 +451,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains the 960x540 template mismatch that caused GARAGEEDITOR misclassification and championship navigation timeouts."
+        "reason": "Explains the 960x540 template mismatch that caused GARAGEEDITOR misclassification and championship navigation timeouts.",
+        "grade": 2
       },
       {
         "key": [
@@ -236,7 +463,30 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Replays the affected timeout frames and reports exact match scores and calibration gaps."
+        "reason": "Replays the affected timeout frames and reports exact match scores and calibration gaps.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_a06fdf5c1031193b7a4aad13"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Documents a separate GARAGEEDITOR reference failure causing account-scan navigation timeouts.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_69737e10-ee58-41b5-9ae8-d582460a674a"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Tracks the follow-up after the 960x540 garage reference reached stations.",
+        "grade": 1
       }
     ]
   },
@@ -252,7 +502,44 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Identifies the placer job-store calls moved through _job_store_off_loop and explains the capture-upload isolation changes."
+        "reason": "Identifies the placer job-store calls moved through _job_store_off_loop and explains the capture-upload isolation changes.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_03d921a3212be5cbb2f532a7"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only"
+        ],
+        "reason": "Quantifies workstation latency and identifies inline RPC and screenshot stalls.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_56fae9b763d36b3beb78127b"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Describes the separate background frame-upload delivery path.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_2daece748027b5f4e7ef308e"
+        ],
+        "pools": [
+          "baseline"
+        ],
+        "reason": "Measures upload time and link overhead on ls-asia0.",
+        "grade": 1
       }
     ]
   },
@@ -269,7 +556,70 @@
           "keyword-only",
           "vector-only"
         ],
-        "reason": "Explains how a logon reconnect was incorrectly counted against the late reconnect check and blocked unplayed hand-back."
+        "reason": "Explains how a logon reconnect was incorrectly counted against the late reconnect check and blocked unplayed hand-back.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_ba5eb93298a74e3cc2de8a3f"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "States the operator rules for reconnect and unplayed hand-back.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_d25d24c8857a3f29797f6af4"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only"
+        ],
+        "reason": "Describes the shared stand-down path used by the hand-back logic.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_b71f43a0a56667e685f6296d"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Shows how the connection-loss dialog is mapped to reconnect.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_0eae01d660fd7103c2101b2d"
+        ],
+        "pools": [
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Documents related deployed reconnect and hand-back changes.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_a1562d35031689e557215727"
+        ],
+        "pools": [
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Explains the open-check dismissal budget and handling of a logon reconnect.",
+        "grade": 1
       }
     ]
   },
@@ -285,7 +635,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Describes the BX plan schema, linked-building reservations and how the coordinator chooses the next account."
+        "reason": "Describes the BX plan schema, linked-building reservations and how the coordinator chooses the next account.",
+        "grade": 2
       },
       {
         "key": [
@@ -297,7 +648,46 @@
           "keyword-only",
           "vector-only"
         ],
-        "reason": "Explains the one-job-per-order contract, per-building plan and priority of linked versus reserve accounts."
+        "reason": "Explains the one-job-per-order contract, per-building plan and priority of linked versus reserve accounts.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_bc7b2d2ccb0a1b50fe9d867f"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Identifies the v107 per-building plan table and adjacent dispatch instrumentation.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_933bf4ef46067f008890a338"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Records the v107 deployment and plan-mode toggle status.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_507ff2e54a2e52e09acc0b28"
+        ],
+        "pools": [
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Gives deployment prerequisites and a real-fill test for plan mode.",
+        "grade": 1
       }
     ]
   },
@@ -313,7 +703,56 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "States the compute_allocation pass order for pins, priority, floors, device limits and work-weighted surplus."
+        "reason": "States the compute_allocation pass order for pins, priority, floors, device limits and work-weighted surplus.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_6dc64c927f80d252a82ac723"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Records live job priorities and where defaults are set.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_35818f284d64bc22da8fbc4c"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Explains how pinned supply once starved unpinned work.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_d891b3a4-227d-48f2-84cd-52efe837bed6"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Describes an earlier device-allocation policy and its limits.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_52be70a4-70e1-4251-a4b4-61ecba3aa58f"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Reviews floors and dispatch allocations against observed workloads.",
+        "grade": 1
       }
     ]
   },
@@ -328,7 +767,30 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Traces the confirmed double allocation to quick-fight repinning and the missing in-flight claim guard."
+        "reason": "Traces the confirmed double allocation to quick-fight repinning and the missing in-flight claim guard.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_a4a23a49756106ebf98c7c27"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Summarizes the observed fill and unified-item overlap and claim guard fix.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_f3d42505-b7fc-4d2c-b870-e059cec82cbc"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Places the double-booking fix in the wider dispatch overhaul.",
+        "grade": 1
       }
     ]
   },
@@ -343,7 +805,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Maps the SentryOG kill-event table and war/player identifiers to KillCount channels and rosters."
+        "reason": "Maps the SentryOG kill-event table and war/player identifiers to KillCount channels and rosters.",
+        "grade": 2
       },
       {
         "key": [
@@ -353,7 +816,64 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Describes the implemented KillCount Sentry sync, storage tables and RPC flow."
+        "reason": "Describes the implemented KillCount Sentry sync, storage tables and RPC flow.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_d36ad59f-0d32-42ca-a215-d9c9fb590047"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Records which war roster KillCount displays and how it groups kills.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_188d3a3b-c53e-4017-b3e4-1286bf43b89c"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Summarizes the roster and war model used by the integration.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_586e6fef-0b44-44e4-b4af-588953eee510"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Documents the Telegram board and presentation side of the Sentry sync.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_0a93437f-b367-44bc-ba67-a7afbb98ffba"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Records the scope of the initial Sentry sync rollout.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "27a76772e5cb4724"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only"
+        ],
+        "reason": "Identifies the Sentry ingest module and symbols used by KillCount.",
+        "grade": 1
       }
     ]
   },
@@ -369,7 +889,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Gives the scheduled Supabase pull/push order, retry flags and conflict policy."
+        "reason": "Gives the scheduled Supabase pull/push order, retry flags and conflict policy.",
+        "grade": 2
       },
       {
         "key": [
@@ -379,7 +900,56 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Explains what push_type replaces in cloud calibration/action rows and when that behavior can overwrite data."
+        "reason": "Explains what push_type replaces in cloud calibration/action rows and when that behavior can overwrite data.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "codebase",
+          "5a079cf74bfaaba8"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Identifies the implementation module for device-type synchronization.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "4bfbf6fd3caed366"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only"
+        ],
+        "reason": "Shows the scheduled sync entry point and retry behavior in code.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "5f889ba74b0a1cb2"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Points to test coverage for the device-type synchronization module.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_57ceeb0b-c38a-464e-a020-57ef931957c9"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Records the deployed release that included device-type sync changes.",
+        "grade": 1
       }
     ]
   },
@@ -394,7 +964,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Identifies which SQL scan drives match_vehicles over its deadline and distinguishes it from lock contention."
+        "reason": "Identifies which SQL scan drives match_vehicles over its deadline and distinguishes it from lock contention.",
+        "grade": 2
       },
       {
         "key": [
@@ -404,7 +975,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Separately diagnoses record_posts write contention and quantifies the failure burst."
+        "reason": "Separately diagnoses record_posts write contention and quantifies the failure burst.",
+        "grade": 2
       },
       {
         "key": [
@@ -414,7 +986,44 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Documents the deployed match_vehicles fix, before/after timeout rates and remaining startup bursts."
+        "reason": "Documents the deployed match_vehicles fix, before/after timeout rates and remaining startup bursts.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "codebase",
+          "7e3455a7a596ea9a"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Shows the SQLite wrapper enforcing the database-work budget.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "63f5b831559ec35b"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only"
+        ],
+        "reason": "Shows how the timeout test checks operation naming and worker cleanup.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_fd8b13c5-514e-4b79-bf19-09610e65206e"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Reports the subsequent live diagnostic rollout and the failure modes it distinguished.",
+        "grade": 1
       }
     ]
   },
@@ -430,7 +1039,20 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains why headline containment blocked auto-publish and records the editorial, timeout and model changes."
+        "reason": "Explains why headline containment blocked auto-publish and records the editorial, timeout and model changes.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_34253e98-3e7a-4f72-8b52-3da22d76b191"
+        ],
+        "pools": [
+          "baseline",
+          "vector-only"
+        ],
+        "reason": "Explains a separate issue that blocked the Gazette edition close gate.",
+        "grade": 1
       }
     ]
   },
@@ -445,7 +1067,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Explains why the watchdog drove devices before Android settled and describes the boot grace fix."
+        "reason": "Explains why the watchdog drove devices before Android settled and describes the boot grace fix.",
+        "grade": 2
       },
       {
         "key": [
@@ -456,7 +1079,43 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Describes the post-boot SystemUI ANR symptom and the specific boot-settle gate."
+        "reason": "Describes the post-boot SystemUI ANR symptom and the specific boot-settle gate.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "codebase",
+          "d10efd650ea6d79c"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Shows the runtime check used to recognize an emulator in its boot grace period.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_7d8647cded6b8084a29ec409"
+        ],
+        "pools": [
+          "baseline"
+        ],
+        "reason": "Records the ANR screen calibration used to identify the blocking modal.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_82265701-83ba-4835-95d0-32fea5bb7141"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Explains an existing ANR detector path that lacked a handling action.",
+        "grade": 1
       }
     ]
   },
@@ -471,7 +1130,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Documents the saved-build recipes, deployment state and the API contract used by BS Rebuild."
+        "reason": "Documents the saved-build recipes, deployment state and the API contract used by BS Rebuild.",
+        "grade": 2
       },
       {
         "key": [
@@ -482,7 +1142,30 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Explains how template-level recipes map to account inventory and the attachment instance constraints on loading."
+        "reason": "Explains how template-level recipes map to account inventory and the attachment instance constraints on loading.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_c1593b91-f6ce-40e6-a320-94a26f83160e"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Documents the saved-build library and its account-assignment scope.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_a6bcfd06-c502-4e25-83c8-881bf135cd56"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Provides schema and source details for the shared builds data.",
+        "grade": 1
       }
     ]
   },
@@ -497,7 +1180,8 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Measures the feasibility of three part-disjoint builds per account under a toolbox cap across war opponents."
+        "reason": "Measures the feasibility of three part-disjoint builds per account under a toolbox cap across war opponents.",
+        "grade": 2
       },
       {
         "key": [
@@ -507,7 +1191,41 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Describes the implemented multi-opponent squad search and its inventory and toolbox constraints."
+        "reason": "Describes the implemented multi-opponent squad search and its inventory and toolbox constraints.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_3089da53-4939-4559-ab16-70f7ae4d8ed3"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Describes the standalone per-enemy counter search used alongside squad planning.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_d6ed039e-1481-4b23-98a7-f58dce15ff49"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Explains which war advisory accounts can be linked to inventory.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_7243030d-b831-4d14-804e-41cf7e60f519"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Describes how SentryOG advisory events enter the simulator pipeline.",
+        "grade": 1
       }
     ]
   },
@@ -523,7 +1241,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Reports observed anon and service_role key consumers and the status of the live Supabase project."
+        "reason": "Reports observed anon and service_role key consumers and the status of the live Supabase project.",
+        "grade": 2
       },
       {
         "key": [
@@ -535,7 +1254,52 @@
           "keyword-only",
           "vector-only"
         ],
-        "reason": "Specifies the project-by-project audit checks for anon keys, RLS policy gaps and service-role exposure."
+        "reason": "Specifies the project-by-project audit checks for anon keys, RLS policy gaps and service-role exposure.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_32b30611-2bac-4d6b-996e-42b60c5f0204"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Records the completed rollout of RLS coverage for previously unprotected tables.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_70d52e74-4be3-4a87-8bf7-3eb9dc4da191"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Maps the RLS migration decisions to audited tables.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_cbe2826e-fa53-4b74-8381-4ce93120b31a"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Describes how to measure remaining consumers of legacy keys.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_f567e560-0907-4575-a548-e6b4b8aa5ec4"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Documents related security-advisor fixes and migration state.",
+        "grade": 1
       }
     ]
   },
@@ -551,7 +1315,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Lists compatibility and header requirements learned during the per-backend sb_secret rotation."
+        "reason": "Lists compatibility and header requirements learned during the per-backend sb_secret rotation.",
+        "grade": 2
       },
       {
         "key": [
@@ -561,7 +1326,41 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Records when legacy JWT keys were disabled and the observed 401 versus new-key behavior."
+        "reason": "Records when legacy JWT keys were disabled and the observed 401 versus new-key behavior.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_cbe2826e-fa53-4b74-8381-4ce93120b31a"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Gives the measurement path for finding remaining legacy key consumers.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_5a656cbc-f2ad-4c78-b508-b475e4c2473f"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Explains the role of platform-injected keys during the service-role rotation.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_62c4377d-64cd-4073-9ab7-f954ee0c1016"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Records disable-readiness checks and the scope of the legacy-key toggle.",
+        "grade": 1
       }
     ]
   },
@@ -577,7 +1376,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Describes the standalone simulator binary and how fights are encoded as Ultimate Opponent protobufs."
+        "reason": "Describes the standalone simulator binary and how fights are encoded as Ultimate Opponent protobufs.",
+        "grade": 2
       },
       {
         "key": [
@@ -587,7 +1387,56 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Explains which combat mechanics the standalone Python pure simulator models frame by frame."
+        "reason": "Explains which combat mechanics the standalone Python pure simulator models frame by frame.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_8ce6cdca66c09f89b4a46552"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Documents the strict versus assumed contact order contract for cats-sim.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_c23e8483355ae6c31ef39099"
+        ],
+        "pools": [
+          "baseline",
+          "keyword-only",
+          "vector-only"
+        ],
+        "reason": "Identifies where the standalone engine is maintained and integrated.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_9da3a11f-adeb-48e9-8df6-fd61ce58171e"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Records how battlesim invokes a later CATS engine revision.",
+        "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_b72a8f92-6acd-46f1-823b-71c6d19703cb"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Explains why protobuf input must preserve part mounting angles.",
+        "grade": 1
       }
     ]
   },
@@ -603,7 +1452,8 @@
           "baseline",
           "vector-only"
         ],
-        "reason": "Identifies the frozen reclaim manifest, candidate categories and evidence used to approve BIG cleanup."
+        "reason": "Identifies the frozen reclaim manifest, candidate categories and evidence used to approve BIG cleanup.",
+        "grade": 2
       },
       {
         "key": [
@@ -613,7 +1463,19 @@
         "pools": [
           "vector-only"
         ],
-        "reason": "Records the completed BIG reclaim steps, measured space recovered and evidence checks."
+        "reason": "Records the completed BIG reclaim steps, measured space recovered and evidence checks.",
+        "grade": 2
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_f913904b-7610-49fa-aa29-fa7b0ad67911"
+        ],
+        "pools": [
+          "vector-only"
+        ],
+        "reason": "Identifies a live TailAgent bind mount relevant to distinguishing reclaim candidates from retained evidence.",
+        "grade": 1
       }
     ]
   }

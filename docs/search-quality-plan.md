@@ -7,16 +7,19 @@ Source: read-only audit of 122 real `search_knowledge` calls (70 unique queries)
 
 An agent that searches KnowledgeForge gets the stored note that answers its question in the first results, can read it in full, and is told when nothing relevant exists. We can see every query and what was returned.
 
-## Baseline (measured 2026-12-03)
+## Baseline of record (measured 2026-12-03)
 
 | Measure | Baseline | How measured |
 |---|---|---|
-| On-topic share of top 5, unfiltered queries that name a system (n=21) | 0.38 | Project-match proxy, replay |
-| Rare identifier from the query found in top 6 (n=28) | 14/28 | Token exists in 1 to 8 stored notes |
-| Unfiltered queries with the lone runbook or fact in top 3 (n=26) | 19/26 | Replay |
+| On-topic share of top 5, unfiltered queries that name a system (n=21) | 0.381 | Project-match proxy, real engine |
+| Rare identifier from the query found in top 6 (n=28) | 13/28 | Token exists in 1 to 8 entries in the cutoff corpus |
+| Unfiltered queries with the lone runbook or fact in top 3 (n=26) | 19/26 | Real engine, cutoff corpus |
 | Calls returning a full page regardless of relevance | 102/103 | Transcripts |
 | Discoveries in keyword index / in vector store | 1 / 561 | SQLite counts |
 | Code vector errors in the MCP server process | 58 of 81 searches | journald since Nov 8 |
+| Cached eval search latency | 0.554 s p50, 1.028 s p90 | Mean of two fresh-corpus runs |
+| Gold MRR@6, recall@3 and recall@6 | 0.273, 0.267, 0.347 | Grade 2, n=25 |
+| Gold nDCG@6 | 0.342 | Grades 1 and 2, n=25 |
 | Live search latency | 2.1 s median, 7.0 s p90 | journald |
 | Query log with returned results | none | |
 
@@ -71,11 +74,11 @@ To do
 - [x] Record baseline output in `docs/search-eval-results.md`.
 
 Acceptance criteria
-- `python scripts/search_eval/run_eval.py` on the baseline commit reproduces 0.38 (±0.03), 14/28 (±1) and 19/26 (±1).
-- Gold set exists with 25 labelled queries and a baseline MRR recorded.
+- `python scripts/search_eval/run_eval.py` on the baseline commit reproduces 0.381 (±0.03), 13/28 (±1) and 19/26 (±1) on the serialized, cutoff-pruned baseline; two fresh-copy runs must agree on aggregate quality metrics.
+- Gold set has 25 labelled queries with grades 2 (answers the query) and 1 (useful on the same specific subject). Record grade-2 MRR and recall, graded nDCG@6, and the unjudged keys in each gold query’s top three.
 - The eval resolves its data directory and refuses the live directory or any path outside the designated disposable corpus.
 - The rollback snapshot matches its capture manifest of file paths, sizes, SHA-256 hashes and mtimes after the eval.
-- Each milestone starts from a fresh copy of the snapshot and records migrations applied to that copy.
+- Each milestone starts from a fresh copy of the snapshot, deletes post-cutoff entries from the disposable copy before retrieval, and records migrations applied to that copy.
 - The eval only opens the disposable corpus. Live index sizes and mtimes may vary as live services continue writing.
 - Backups exist and `sqlite3 <backup> "pragma integrity_check"` returns `ok` for both SQLite files.
 
@@ -144,6 +147,7 @@ Acceptance criteria
 Purpose: rank by evidence, not by position inside a collection.
 
 Root cause, [engine.py:516 to 598](../src/knowledgeforge/core/engine.py)
+- Concurrent per-collection keyword searches shared one SQLite connection, producing incorrect rows and intermittent SQLite errors. Phase 0 serialized connection access. Phase 3 replaces the per-collection lexical fan-out with one query.
 - Keyword score is `1/(1+rank)` per collection, so the first keyword hit of every collection gets +0.30 however weak the match. A collection with one row always wins that bonus.
 - Vector score is `1 - distance/2`, which maps unrelated text to about 0.65 and squeezes the useful range to about 0.035 after weighting.
 - Trust multiplies the whole score (a discovery loses 15%, an unconfirmed one more), which outweighs the similarity signal.
@@ -176,12 +180,12 @@ Note: `_score_with_boost` ([engine.py:741](../src/knowledgeforge/core/engine.py)
 
 Acceptance criteria (eval through the real code path)
 - On-topic@5 at least 0.80 (baseline 0.38).
-- Identifier recall@6 at least 26/28 (baseline 14/28).
+- Identifier recall@6 at least 26/28 (baseline 13/28).
 - Lone runbook or fact in top 3 for at most 2 of 26 unfiltered queries (baseline 19).
 - Gold-set MRR improves over baseline and no gold query loses more than 2 ranks.
 - At least 3 of the 70 replayed queries return fewer than `max_results` results (baseline: none trimmed by score).
 - A project-filtered code query returns code from that project when the project is indexed.
-- Latency in the eval run: p50 at most 1.5 s, p90 at most 3 s.
+- Eval search time with cached embeddings at p50 and p90 is no worse than baseline +20%. Judge live latency from the query log after deployment, with embedding time reported separately.
 - Existing tests pass; REST `/api/v1/search` response shape is unchanged apart from added fields.
 
 ---

@@ -264,6 +264,13 @@ class KeywordIndex:
                 (collection, project_name),
             )
 
+    def delete_by_ids(self, collection: str, ids: list[str]) -> None:
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "DELETE FROM keyword_chunks WHERE collection = ? AND chunk_id = ?",
+                ((collection, chunk_id) for chunk_id in ids),
+            )
+
     @staticmethod
     def _build_match_query(query: str) -> str:
         # Keep symbols commonly used in function names, paths, and error codes.

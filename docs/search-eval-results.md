@@ -108,3 +108,33 @@ The real-path on-topic scores missed tolerance, identifier recall missed toleran
 The audit exported timestamps for a subset of calls. Fixture extraction recovered the missing dates from matching transcript tool calls or tool results, while preserving the original fixture order and query/project pairs. Every fixture entry has a date from 2026-09-12 through 2026-12-03.
 
 The existing test suite passed 79 tests using `PYTHONPATH="$PWD/src" KNOWLEDGEFORGE_SECRETS_FILE=/dev/null /home/bsdev/knowledgeforge/.venv/bin/python -m pytest -q`.
+
+## M0 revision 3 — baseline of record
+
+The shared keyword connection now uses one lock for reads and transactions. The regression test compares every result row from 240 searches over 12 threads against the expected result for that collection. It passed, as did the full suite (80 tests). The fix is staged for the Phase 1 deployment.
+
+Each corpus reset deletes the entries at or after the cutoff before retrieving candidates. The cutoff removed 26 code chunks, six discoveries and 12 memory cards. Keyword counts went from 8,052 to 8,026 code chunks and from 2,080 to 2,068 memory cards after pruning. Keyword bootstrap made no further changes. The engine initializes the memory registry, but the hybrid search path consumes only vector and keyword results and does not read registry records. The registry copy was therefore left intact.
+
+In Chroma 1.4.1, a native crash occurred while counting the disabled `documents` collection on the disposable corpus. The reset now selects cutoff IDs from copied Chroma SQLite metadata and deletes those IDs through `VectorStore.delete`. It deletes keyword rows through `KeywordIndex.delete_by_ids`. The real search asserts that a pruned key or a result with a post-cutoff creation date cannot appear.
+
+The original 46 gold labels remain grade 2. A second pass over the top 10 baseline and vector-only candidates added 70 grade-1 labels, including 28 memory cards. Gold MRR and recall use grade 2. nDCG@6 uses both grades with gains of three and one respectively. Each gold query's replay row lists unjudged top-three keys for independent review. The harness counts trimmed queries directly from the raw response list.
+
+The reviewer saw 68 of 70 identical result lists in two locked runs. The two differences were at the vector candidate boundary without keyword warnings. Use measured same-code variation as noise when interpreting later comparisons.
+
+| Measure | As shipped, reviewer runs | With lock and cutoff pruning, run 1 | With lock and cutoff pruning, run 2 |
+|---|---:|---:|---:|
+| On-topic@5 (n=21) | 0.324–0.343 | 0.381 | 0.381 |
+| Identifier recall@6 (n=28) | 11–12/28 | 13/28 | 13/28 |
+| Fact/runbook in top 3 (n=26) | 17–18/26 | 19/26 | 19/26 |
+| Grade-2 gold MRR@6 | 0.290–0.340 | 0.273 | 0.273 |
+| Grade-2 gold recall@3 / @6 | 0.307–0.347 / 0.347–0.387 | 0.267 / 0.347 | 0.267 / 0.347 |
+| Graded nDCG@6 | — | 0.342 | 0.342 |
+| Queries with fewer than six raw results | — | 1 | 1 |
+| Cached search seconds p50 / p90 | — | 0.509 / 0.928 | 0.600 / 1.129 |
+| Cached embedding microseconds p50 / p90 | — | 1.85 / 2.52 | 1.99 / 3.22 |
+| Keyword warnings | 31–36 | 0 | 0 |
+| Identical result lists across runs (n=70) | 36 | 69 | 69 |
+
+As-shipped retrieval varied because concurrent FTS queries sometimes failed or returned incorrect rows. With that race fixed, only query 60 differed between the two runs and the aggregate metrics agreed. Compared with the reviewer's first locked run, pruning recovered the `stuck_reports` hit for query 6 by allowing an eligible note to fill the slot. The exact differences are in `rev3-vs-review-locked1.json` in the private audit directory.
+
+For Phase 1's live comparison, the MCP journal from November 8 through the M0 rev 3 check contained five keyword warnings and 83 completed hybrid searches. The live services remain on the pre-fix code.

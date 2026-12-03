@@ -2,16 +2,16 @@
 import argparse
 from collections import defaultdict
 import json
+from math import log2
 from pathlib import Path
 import re
 from statistics import median, mean
 from time import perf_counter
 
-from corpus import CORPUS, DATABASES, LIVE, verify
+from corpus import CORPUS, CUTOFF, DATABASES, LIVE, PRUNED, eligible, verify
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests/fixtures"
-CUTOFF = "2026-12-03"
 TOPICS = [
     ("tailagent", ("tailagent", "agent-bridge")),
     ("c10 task", ("tailagent", "agent-bridge")),
@@ -28,9 +28,9 @@ def data_path(path):
     resolved = path.expanduser().resolve()
     if resolved == LIVE.resolve() or resolved != CORPUS:
         raise ValueError(f"Refusing data directory {resolved}; expected {CORPUS}")
-    for name in (*DATABASES, "chromadb/chroma.sqlite3"):
+    for name in (*DATABASES, "chromadb/chroma.sqlite3", PRUNED):
         if not (resolved / name).is_file():
-            raise ValueError(f"Missing corpus file {name}")
+            raise ValueError(f"Missing corpus file {name}; run corpus.py reset")
     for item in resolved.rglob("*"):
         if item.is_symlink() or (item.is_file() and item.stat().st_nlink != 1):
             raise ValueError(f"Corpus contains a linked file: {item}")
@@ -57,11 +57,6 @@ def project(metadata):
                 metadata.get("frontmatter_project"))
 
 
-def eligible(metadata):
-    date = str(metadata.get("created_at") or "")[:10]
-    return not date or date < CUTOFF
-
-
 def keywords(query):
     return sorted({
         token.lower() for token in re.findall(r"[A-Za-z0-9_.]+", query)
@@ -74,7 +69,6 @@ def keywords(query):
 def catalog(engine, collections):
     cards = {}
     identity = {}
-    excluded = set()
     for col in engine.store.client.list_collections():
         if col.name not in collections:
             continue
@@ -84,15 +78,13 @@ def catalog(engine, collections):
                 key = (col.name, cid)
                 meta = meta or {}
                 identity[(col.name, doc or "")] = key
-                if not eligible(meta):
-                    excluded.add(key)
                 if col.name == engine.config.memory_cards_collection:
                     active = meta.get("status") not in {"superseded", "deprecated", "cancelled"}
                 else:
                     active = meta.get("status", "active") == "active"
-                if active and eligible(meta) and col.name != engine.config.code_collection:
+                if active and col.name != engine.config.code_collection:
                     cards[key] = (project(meta), norm(doc))
-    return cards, identity, excluded
+    return cards, identity
 
 
 def result_key(result, retrieved, identity):
@@ -106,14 +98,14 @@ def percentile90(values):
     return sorted(values)[min(len(values) - 1, int(len(values) * 0.9))]
 
 
-def evaluate(engine, queries, cache, pools):
+def evaluate(engine, queries, cache, pools, excluded):
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
         cfg.memory_cards_collection, cfg.docs_collection, cfg.code_collection,
         cfg.discoveries_collection,
     ])
-    cards, identity, excluded = catalog(engine, collections)
+    cards, identity = catalog(engine, collections)
     raw_vector, raw_keyword = engine.store.query, engine.keyword_index.search
     embed = engine.embedder.embed_query
     vector, keyword = [], []
@@ -165,8 +157,10 @@ def evaluate(engine, queries, cache, pools):
         }
         results = [
             (result_key(result, retrieved, identity), result)
-            for result in response.results if eligible(result.metadata or {})
+            for result in response.results
         ]
+        if any(key in excluded or not eligible(result.metadata) for key, result in results):
+            raise AssertionError(f"Query {index} returned a post-cutoff result")
         targets = next((targets for trigger, targets in TOPICS if trigger in query.lower()), None)
         top6 = {key for key, _ in results[:6]}
         tokens = {}
@@ -186,7 +180,7 @@ def evaluate(engine, queries, cache, pools):
             singleton = any(key[0] in (cfg.facts_collection, cfg.runbooks_collection)
                             for key, _ in results[:3])
         row = dict(index=index, **item, topic=topic, identifiers=tokens, singleton=singleton,
-                   keys=[key for key, _ in results], results=len(results),
+                   keys=[key for key, _ in results], results=len(response.results),
                    search_seconds=elapsed, embedding_seconds=embed_elapsed)
         if pools:
             baselines = [(0, key, result.content, result.metadata) for key, result in results]
@@ -202,7 +196,7 @@ def evaluate(engine, queries, cache, pools):
         rows.append(row)
         vector.clear()
         keyword.clear()
-    return rows, len(excluded)
+    return rows
 
 
 def summarize(rows, gold):
@@ -223,7 +217,15 @@ def summarize(rows, gold):
     if gold:
         hits = defaultdict(list)
         for label in gold:
-            expected = {tuple(note["key"]) for note in label["notes"]}
+            grades = {tuple(note["key"]): note["grade"] for note in label["notes"]}
+            expected = {key for key, grade in grades.items() if grade == 2}
+            keys = [tuple(key) for key in rows[label["index"]]["keys"]]
+            rows[label["index"]]["unjudged_at_3"] = [key for key in keys[:3] if key not in grades]
+            dcg = sum((2 ** grades.get(key, 0) - 1) / log2(rank + 1)
+                      for rank, key in enumerate(keys[:6], 1))
+            ideal = sum((2 ** grade - 1) / log2(rank + 1)
+                        for rank, grade in enumerate(sorted(grades.values(), reverse=True)[:6], 1))
+            hits["gold_ndcg_at_6"].append(dcg / ideal)
             ranks = [rank for rank, key in enumerate(rows[label["index"]]["keys"], 1)
                      if tuple(key) in expected]
             hits["gold_mrr_at_6"].append(1 / min(ranks) if ranks else 0)
@@ -266,9 +268,12 @@ def main():
         raise ValueError("Expected 25 distinct labelled gold queries with relevant notes")
     cache = json.loads(args.cache.read_text()) if args.cache.exists() else {}
     model_cache = cache.setdefault(f"{config.embedding_provider}:{config.embedding_model}", {})
-    rows, excluded = evaluate(engine, queries, model_cache, args.pools)
+    excluded = {(collection, key)
+                for collection, keys in json.loads((path / PRUNED).read_text()).items()
+                for key in keys}
+    rows = evaluate(engine, queries, model_cache, args.pools, excluded)
     metrics = summarize(rows, gold) if not args.pools else {}
-    metrics["excluded_corpus_notes"] = excluded
+    metrics["excluded_corpus_notes"] = len(excluded)
     metrics["cutoff"] = CUTOFF
     args.cache.write_text(json.dumps(cache))
     args.output.write_text(json.dumps({"metrics": metrics, "queries": rows}, indent=2))
