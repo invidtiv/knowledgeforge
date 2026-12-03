@@ -1675,3 +1675,43 @@ move below rank three. The grade-2 code in fixtures 13 and 19
 moved from rank 2 to 5. The exact `_job_store_off_loop` method
 in fixture 29 moved from rank 1 to 5. Other qualifying results
 within those same queries matched the class name only.
+
+### M5b/5d deployment and cleanup
+
+Live revision `0598a78` uses B. The initial offline window lasted
+49.72 seconds. The six non-code inventories matched on both sides
+of the reset. The backup at `backups/20261203-pre-code-rebuild/`
+has Chroma, keyword SQLite, a manifest and an 8,092-vector code export.
+The 499 API batches took 10m 32s. Note-search rolling median stayed
+below 0.779 s. The scheduled queue contributed ten additional chunks.
+
+The live index has 20,634 code vectors, 2,886 files and 36 projects.
+The fresh code segment takes 131,926,504 bytes or 6,394 bytes per
+vector. All 36 code filters and all six symbol probes passed. A
+fill-map probe returned five notes followed by one code result at
+row 1924. A final API restart interrupted listening for 4.38 s
+and the startup self-tests and all parities passed. The outgoing
+MCP process logged eight incomplete responses during its planned
+restart. The final health sample reported zero search errors over
+the preceding hour.
+
+The code embedding cache missed 35 current Bshome chunks. At the
+published model rate the estimated cost is $0.00025, with a
+conservative $0.00102 bound for those input bytes. A natural source
+change in Bshome's `client/src/App.jsx` was indexed at 20:52:45 CET,
+just before the cutover. The first daily pass and 24-hour watcher
+figures remain pending.
+
+The old vector directory `77f6970b-a129-4bc9-a07c-148e21bfba5d`
+had no segment row or open holder. Its backed-up contents matched
+and passed the manifest check. Removing it reduced Chroma allocation
+from 1,155,710,976 to 805,941,248 bytes. The other unreferenced
+directory, `9cbee96d-42a5-4a06-89e6-b29a3f420d7a`, takes 335,872
+bytes and remains present. Legacy `code`, `docs` and `openbrain`
+each have zero records and no vector directory on disk.
+
+The extra test and agent-tooling exclusions are expected to remove
+485 chunks on the next reconciliation after deployment. The live
+metadata estimate is 66 chunks in TailAgent, 142 in bs_alert_bot,
+34 in bslauncher and 243 in fill-map. The battlesim analysis files
+remain eligible.

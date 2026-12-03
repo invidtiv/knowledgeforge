@@ -383,6 +383,15 @@ The same degradation logs once, then
 at most hourly. Recovery writes one journal line. This uses the
 journal and the server-health report.
 
+The M5i drop-in uses the gateway's environment files and configuration loader
+for Telegram. The watchdog sends to the gateway owner chat when health changes
+to degraded or unavailable and when it recovers. Unavailable requires two
+consecutive failed checks. Warm-up sends nothing. A continuing bad state can
+repeat every six hours. Telegram failures are recorded in the journal and
+leave the health check running. The Telegram state file lives separately from
+the journal throttle under the systemd user runtime directory. The explicit
+`--notify-enabled` mode sends the one-time installation message.
+
 Install the tracked `systemd/knowledgeforge-mcp-watchdog.service.d/10-api-health.conf`
 after approval. Back up `/home/bsdev/server-health/health-check.sh` with
 a dated suffix before adding MCP and the KnowledgeForge health check.
