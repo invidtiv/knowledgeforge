@@ -355,8 +355,8 @@ def test_mcp_tool_definitions_match_pre_threading_wire_schema():
     ]
     description = next(tool for tool in definitions if tool["name"] == "search_knowledge")
     code_rule = (
-        '    Default searches return at most two code results when enough notes qualify,\n'
-        '    and collections="codebase" requests code only.\n\n'
+        '    Default searches show stored notes first, then up to two source-code matches\n'
+        '    when enough notes qualify, and collections="codebase" requests code only.\n\n'
     )
     assert code_rule in description["description"]
     description["description"] = description["description"].replace(code_rule, "", 1)
@@ -407,12 +407,12 @@ def test_mcp_dispatch_bounds_calls_and_serializes_embedded_engine(engine, monkey
         assert 1 < max_active <= MCP_API_CONCURRENCY
 
 
-def test_default_code_limit_keeps_fusion_order_and_fills_empty_slots(engine):
+def test_default_code_limit_puts_notes_first_and_fills_empty_slots(engine):
     hits = [{"collection": label, "id": index} for index, label in enumerate(
         ["codebase", "discoveries", "codebase", "codebase", "memory_cards", "codebase", "discoveries"]
     )]
-    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [0, 1, 2, 4]
-    assert [r["id"] for r in engine._select_default_search_hits(hits, 6)] == [0, 1, 2, 3, 4, 6]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [1, 4, 0, 2]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 6)] == [1, 4, 6, 0, 2, 3]
 
 
 def test_search_knowledge_only_caps_implicit_collections(engine, monkeypatch):
@@ -431,5 +431,5 @@ def test_search_knowledge_only_caps_implicit_collections(engine, monkeypatch):
     monkeypatch.setattr(engine, "_collapse_search_hits", lambda *_: codes + notes)
     implicit = engine.search_knowledge("needle")
     explicit = engine.search_knowledge("needle", collections=["codebase", "discoveries"])
-    assert [row.collection for row in implicit.results] == ["codebase"] * 2 + ["discoveries"] * 4
+    assert [row.collection for row in implicit.results] == ["discoveries"] * 4 + ["codebase"] * 2
     assert [row.collection for row in explicit.results] == ["codebase"] * 4 + ["discoveries"] * 2

@@ -746,7 +746,7 @@ class KnowledgeForgeEngine:
                     continue
                 code_slots -= 1
             selected.append(hit)
-        return selected
+        return sorted(selected, key=lambda hit: hit["collection"] == code_collection)
 
     def _rankable_hits(self, hits: list[dict]) -> list[dict]:
         active = []
