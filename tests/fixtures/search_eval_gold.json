@@ -1634,5 +1634,19 @@
         "grade": 1
       }
     ]
+  },
+  {
+    "index": 68,
+    "notes": [
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_02c85d0bd245627007506da1"
+        ],
+        "reason": "Describes SSH tunnels for KnowledgeForge rather than configuring or deploying the remote-play agent.",
+        "grade": 0,
+        "judged_by": "planner"
+      }
+    ]
   }
 ]

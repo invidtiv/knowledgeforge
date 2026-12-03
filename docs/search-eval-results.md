@@ -898,3 +898,38 @@ failing card filters. Two of the six records moved by the proposed
 fill-map aliases already lacked embeddings. This accounts for the
 post-migration failure with a single store owner and leaves M4b held
 until data repair and replay.
+
+### M3 repair revision 2
+
+The offline commands do not initialize the keyword index or registry.
+Both refuse to open Chroma when the configured API port is reachable.
+
+```bash
+knowledgeforge index repair-vectors --dry-run
+knowledgeforge index repair-vectors --apply
+knowledgeforge index check-vectors
+```
+
+Omitting `--apply` previews IDs, project names and stored document
+hashes. The scan narrows Chroma's missing-ID error to individual IDs
+and propagates unrelated failures. Apply obtains the configured
+embeddings before writing, upserts whole original records with their
+same IDs, and re-fetches repaired IDs. Repeat apply selects only
+remaining missing vectors. It does not open disabled or keyword-only
+collections.
+
+The current application constructs embeddings before sending each
+new record to Chroma, and the Chroma add and upsert calls supply
+document, metadata and embedding together. The memory-card path
+writes its SQLite registry row first, so an embedding failure can
+leave a registry-only card. That failure does not create a Chroma
+metadata row without a vector. Multi-batch operations have no
+cross-store transaction, and this analysis cannot rule out partial
+persistence inside Chroma. The three historical creation dates
+identify affected import batches without proving a specific internal
+failure mechanism.
+
+The planner judged the restored card on query 68 grade 0 and accepted
+the one-slot change. The repaired reference is 0.812 returned
+top-five on-topic and 0.781 fixed-slot. Review-only judgments do not
+change the denominator of the 25 gold queries.

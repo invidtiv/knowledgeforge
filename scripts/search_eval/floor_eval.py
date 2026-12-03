@@ -72,7 +72,7 @@ def calibrate(engine, negatives, real, cache):
     labels = {
         label["index"]: {tuple(note["key"]) for note in label["notes"] if note["grade"] == 2}
         for label in json.loads((FIXTURES / "search_eval_gold.json").read_text())
-        if label["index"] % 2 == 0
+        if label["index"] % 2 == 0 and any(note["grade"] == 2 for note in label["notes"])
     }
     negative_even = [(index, item) for index, item in enumerate(negatives) if index % 2 == 0]
     gold_even = [(index, item) for index, item in enumerate(real) if index in labels]
