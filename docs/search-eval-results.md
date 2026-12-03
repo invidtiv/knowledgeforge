@@ -1268,3 +1268,256 @@ zero dashboard ingests and zero indexed-file events. No natural
 source change appeared in the journal, so the positive live check
 remains open. The scratch path tests passed. The 24-hour volume check
 and the seven-day zero-vector-error window remain open.
+
+## M5b/5d code rebuild trial
+
+The tracked-file scanner and approved project list found 5,293 files
+and 23,206 chunks. The parser reported no exceptions. A dry scan of
+all configured roots took 5.74 s, and reading and hashing 83.8 MB of
+eligible source took another 3.13 s on this host. An unchanged daily
+pass requires that local work and the existing keyword hash lookup,
+with no embedding calls or index writes.
+
+OpenRouter listed the configured `openai/text-embedding-3-small` at
+$0.02 per million input tokens. The input estimate was 3.70 million
+tokens at four UTF-8 bytes per token, about $0.074, with a conservative
+14.82 million token ceiling for the initial estimate. The approved trial
+uses the application's credential loader and saves 1,536-dimensional
+embeddings in a private SQLite cache keyed by provider, model and the
+SHA-256 of exact chunk text. It accounts for every attempted batch
+against a conservative $0.50 ceiling.
+
+A scratch Chroma 1.4.1 copy accepted drop-and-recreate of `codebase`
+and assigned a new collection UUID. The other inspected vector counts
+stayed the same. The frozen corpus then passed the offline vector
+inventory with code at zero. With the scratch API back up, a
+memory-card search returned results, and a discovery create and reject
+round trip succeeded while code was empty.
+
+The rebuild and daily sweeps use the same REST queue action. It
+compares eligible project paths and indexed content hashes. Each call
+handles at most eight changed or removed files, at most two per project
+visit, and stops starting file operations after a ten-second budget.
+A single in-flight file operation may finish after that budget. An
+embedding or write failure leaves the old version in place and the
+project eligible for retry. The REST queue stores its sweep state
+separately from the superseded ordinal queue, which remains available
+through its legacy direct path. The watcher skips untracked Git files
+and uses the same file replacement code. The watcher can still miss a
+deletion or an event while stopped, which the daily sweep catches.
+
+### Live plan for review
+
+1. Tag the deployed revision at `pre-search-quality-m5bd`. Confirm free
+   space and preflight the runner and search latency probe.
+   Pause the ingest timer and watcher during the rebuild, and pause the
+   watchdog during the offline window. Stop the API and confirm no
+   process holds the stores.
+2. In the offline window, back up Chroma, the keyword SQLite database
+   and the code sweep state. Use a file copy and SHA-256 manifest for
+   Chroma and the SQLite backup API with an integrity check for the
+   keyword database. Export the old code collection's IDs,
+   documents, metadata and embeddings and its keyword rows into the
+   backup directory. Capture vector counts and the ID-level inventory
+   for the six other enabled collections. Do not access the disabled
+   documents vector collection.
+3. Recreate the code collection with `index reset-code --apply`, clear
+   code keyword rows and reset the code sweep state. Repeat the six
+   other collections' vector counts and ID-level inventory before
+   starting the API. If reset errors or any check differs, restore the
+   full backup and reset to the tag before reopening note writes.
+4. Start the API and restore the watchdog. Confirm note search and writes
+   work. Drive the REST queue in bounded batches with at least 250 ms
+   between batches. Sample note search while the rebuild runs and
+   lengthen the pause if recent median note search exceeds 3 s.
+5. After reopening note writes, a failed batch stops the loop and leaves
+   the API serving notes and available code. Recover by fixing the cause
+   and resuming the same sweep. Any code-only restoration from the export
+   requires planner GO. Full-store restoration at this stage would lose
+   newly written notes.
+6. Verify code project names, size, parity, vector inventory, project
+   filters, sentinel probes and warmed health. Re-enable the ingest timer
+   and watcher after validation. The verification and rollout remain
+   subject to planner review.
+
+### Tracked sources skipped for unsupported extensions
+
+These are present Git-tracked source, frontend and build files after
+ignore rules. The count excludes documentation, data, assets and
+files without an identifiable source extension. WellnessReachAI also has its existing `skip_code` override.
+Fill-map-hub uses the filesystem scanner and has no Git-tracked count.
+
+| Project | Unsupported extension counts |
+|---|---|
+| AndroidSynchApp | `.bat` 1, `.gradle` 3, `.html` 1, `.kt` 145, `.pro` 1, `.ps1` 4 |
+| BShotline | `.css` 1, `.html` 1 |
+| Bshome | `.cjs` 3, `.css` 1, `.html` 1 |
+| MiniNavimoe | `.css` 1, `.html` 1 |
+| Navimoe | `.css` 1, `.html` 1 |
+| Remote-Sync | `.bat` 1, `.html` 1 |
+| SentryOG | `.bat` 8, `.cjs` 6, `.cs` 19, `.csproj` 4, `.css` 2, `.html` 3, `.proto` 1, `.ps1` 8 |
+| bouncycollection | `.css` 2, `.html` 1 |
+| bs_alert_bot | `.css` 2, `.html` 2, `.ps1` 5 |
+| bsdeals | `.css` 1, `.html` 1 |
+| bsemulatorcontroler | `.css` 1, `.html` 2, `.ps1` 1 |
+| bsgangmoves | `.css` 1, `.mjs` 2 |
+| bsgangranking | `.css` 1, `.html` 1 |
+| bshomebot | `.css` 1, `.html` 1 |
+| bskillcount | `.css` 1, `.html` 1 |
+| bslauncher | `.bat` 1, `.cmd` 1, `.html` 1, `.kt` 89, `.kts` 3, `.mjs` 18 |
+| bslogs | `.css` 1, `.html` 1 |
+| bsnavimoe-react | `.css` 1, `.html` 1 |
+| bsplaybook | `.css` 1, `.html` 1 |
+| bsringall | 0 |
+| bssentrylistenner | 0 |
+| bstimer | 0 |
+| bsviewer | `.css` 2, `.html` 1 |
+| supabase-admin | `.css` 1, `.html` 2, `.mjs` 1 |
+| supabase-schema-viz | `.css` 1, `.html` 1 |
+| WellnessReachAI | `.css` 2, `.mjs` 2, `.prisma` 1 |
+| fill-map | `.bat` 2, `.cjs` 8, `.css` 7, `.html` 13, `.mjs` 1, `.ps1` 1 |
+| battlesim | `.cmd` 1, `.html` 6 |
+| battleintel | `.html` 1 |
+| bsbuilds | `.css` 1, `.html` 1 |
+| bslink | `.css` 2, `.html` 2, `.java` 1, `.mjs` 2, `.ps1` 8 |
+| bsgazette | `.css` 1, `.html` 1, `.mako` 1, `.mjs` 1 |
+| bsclaim | `.cc` 1, `.cmake` 1, `.dart` 29, `.iss` 1, `.kt` 1, `.kts` 3, `.ps1` 1 |
+| thevault | `.css` 4, `.html` 27 |
+| remote-play | `.css` 1, `.html` 3, `.mod` 1, `.ps1` 15, `.vbs` 1 |
+| TailAgent | `.cs` 1,399, `.csproj` 46, `.css` 1, `.html` 1, `.mjs` 2, `.props` 2, `.ps1` 9, `.slnx` 1, `.targets` 1 |
+
+Adding a tree-sitter language requires installing its grammar,
+enabling its extension in configuration, mapping the extension and
+grammar module in the parser, and testing the grammar's symbol
+extraction. The next daily sweep would pick up newly supported
+tracked files automatically.
+
+### Method extraction follow-up
+
+The first rebuild indexed 23,206 vectors in 147,588,428 bytes, or
+6,360 bytes per vector, with no missing vectors or stale indexed
+file hashes. Three of the four symbol probes passed. The fourth,
+`_job_store_off_loop`, exposed a parser defect. `placer.py` was
+tracked and held 11 chunks, yet none included the method. Tree-sitter
+places 538 direct method definitions under the `Placer` body block;
+the parser inspected the class node's immediate children.
+
+JavaScript and TypeScript had the same wrapper issue for class methods,
+as in `Bshome/client/src/App.jsx` and
+`bsplaybook/frontend/src/lib/api.ts`. Go parsed receiver methods at
+the module level, but the name lookup missed their `field_identifier`
+nodes, including `governorLoop` methods in remote-play's
+`agent/cmd/agent/wiring.go`. Rust method declarations are in an
+`impl` declaration list. The Rust grammar fixture exercises that path;
+the configured source scan found no Rust method example.
+
+The parser now traverses class and impl bodies, unwraps decorated Python
+methods, and preserves class or receiver context in the text and
+qualified symbol metadata. It retains existing class summaries and the
+400/80 token window for long methods, accounting for the context prefix
+and preserving source line references. No new grammar was installed.
+
+The revised dry scan found 39,055 chunks from the same 5,293 files.
+It estimated 15,801 uncached texts and 11.59 MB of uncached input,
+about $0.058 at four bytes per token or $0.232 by the conservative
+byte ceiling. The original cached vectors are reused by exact text hash.
+The `--rebuilt-code` evaluation flag admits current code timestamps and
+still enforces the frozen date cutoff and excluded IDs for notes.
+The replay keeps the existing search weights, floors and collection
+handling.
+
+The second scratch reset verified all six other collections against
+their exact pre-reset inventory. A code-only export of 23,206 records
+took 29.0 s and included the same number of keyword rows. This rehearsed
+the export step for the smaller live rollback set of about 8,052 records.
+
+### Method-complete corpus results
+
+The second API sweep handled 5,293 files in 662 batches over 20m 23s.
+The 250 ms pause stayed in place. During the sweep, cached-embedding
+note searches took 0.453 s median and 1.374 s maximum, and a discovery
+create and reject round trip succeeded. The longest queue call was
+21.2 s, since its ten-second budget is checked between file operations.
+The next queue call reported idle. The full suite passed 143 tests
+with four existing TestClient deprecation warnings.
+
+| Code index | Vectors | Vector directory bytes | Bytes per vector |
+|---|---:|---:|---:|
+| Live baseline | 8,052 | 349,739,428 | 43,435 |
+| Method-complete corpus | 39,055 | 250,839,212 | 6,423 |
+
+The size ceiling for 39,055 vectors is 387,425,600 bytes. Every
+enabled collection had zero missing vectors and zero keyword/vector
+reconciliation discrepancies. All 36 code project filters passed,
+and no indexed code path was outside the selected source set or had
+a stale content hash. The code names are AndroidSynchApp, BShotline,
+Bshome, MiniNavimoe, Navimoe, Remote-Sync, SentryOG, TailAgent,
+battleintel, battlesim, bouncycollection, bs_alert_bot, bsbuilds,
+bsclaim, bsdeals, bsemulatorcontroler, bsgangmoves, bsgangranking,
+bsgazette, bshomebot, bskillcount, bslauncher, bslink, bslogs,
+bsnavimoe-react, bsplaybook, bsringall, bssentrylistenner, bstimer,
+bsviewer, fill-map, fill-map-hub, remote-play, supabase-admin,
+supabase-schema-viz and thevault.
+
+| Symbol | Expected file | Code rank | Default rank |
+|---|---|---:|---:|
+| `_job_store_off_loop` | `placer.py` | 2 | 2 |
+| `compute_allocation` | `fillmap_allocator.py` | 3 | 4 |
+| `newWebRTCAPI` | `agent/cmd/agent/wiring.go` | 1 | 1 |
+| `OpenRouterHostPanel` | `web/tailagent-console/src/components/OpenRouterHostPanel.tsx` | 1 | 1 |
+| `PostgresEditorStore.load_frozen_input` | `backend/src/gazette/runtime_editor.py` | 1 | 1 |
+| `governorLoop.applyFlags` | `agent/cmd/agent/wiring.go` | 1 | 1 |
+
+The `placer.py` result pointed to lines 14965–14978. Scratch listened
+in 2.23 s and reached health `ok` in 12.16 s. Cached-embedding search
+during warm-up took 1.93 s and after warm-up took 0.97 s. Under 12
+searches, health latency was 71 ms median and 441 ms maximum. Warm
+vector self-test took 9.24 s on this run and the parity sample took
+154 ms. At hourly and one-minute cadences, respectively, measured
+sampler duty was 0.51%.
+
+The provider cache recorded 25,726,338 attempted UTF-8 bytes across
+both passes, including a transport retry. The conservative ceiling
+at current pricing was $0.515 in total. The code-build API obtained
+its vectors from the exact-hash cache. Allow about 20–25 minutes for
+the live rebuild with cache hits, plus a short initial offline window
+for backup, export, reset and verification. The live downtime budget
+is three minutes and needs timing in preflight before committing to
+the reset.
+
+### Ranking gates
+
+| Measure | M4b reference | Method-complete rebuild |
+|---|---:|---:|
+| Returned / fixed on-topic share | 0.812 / 0.781 | 0.829 / 0.829 |
+| Identifier recall@6 | 28/28 | 28/29 |
+| Fact or runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6 | 0.960 | 0.940 |
+| Gold recall@3 | 0.867 | 0.773 |
+| Gold recall@6 | 0.967 | 0.940 |
+| Graded nDCG@6 | 0.888879 | 0.797957 |
+| Empty, low-confidence negatives | 20/20 | 17/20 |
+
+Only fixture 27 changed its best grade-2 rank. The fill-map plan
+implementation discovery `discovery_c81cac94-c76f-4715-b00f-0ef75c015341`
+moved from rank 1 to 2, displaced by the `fillmap_bx.py` module
+summary from `codebase`, project `fill-map`. The newly testable
+`stuck_reports` identifier in fixture 6 did not make the top six.
+The three negative queries with results were “Unity shader graph
+dissolve effect” (one code chunk), “income tax deduction home office
+rules” (one memory card), and “stripe webhook signature verification”
+(two code chunks). All 20 returned low confidence.
+
+| Collection | Top 3 before | Top 3 after | Top 6 before | Top 6 after |
+|---|---:|---:|---:|---:|
+| Code | 5 | 50 | 14 | 118 |
+| Discoveries | 152 | 117 | 274 | 204 |
+| Memory cards | 49 | 39 | 111 | 82 |
+| Facts | 0 | 0 | 1 | 0 |
+
+The top-slot counts cover the original 70 queries. Across all
+78 fixture queries, 63 ranked lists changed. The audit directory's
+`m5bd2-ranking-diff.json` lists each changed query with both ordered
+result ID lists. Its `m5bd2-gold-review.json` records the moved note,
+displacer and collection mix. The ranking gates failed, so live
+rollout remains held for planner judgment.

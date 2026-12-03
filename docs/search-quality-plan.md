@@ -267,7 +267,8 @@ To do
 - [x] CLI commands that open the engine print a warning when the API is running; document "stop services first" for the maintenance scripts in `scripts/`.
 
 5b. Rebuild the code index
-- [ ] With services stopped and a backup taken, drop and rebuild the `codebase` collection from the approved project list (re-embedding about 8,000 chunks; cost is small, confirm against current pricing before running).
+- [ ] Back up Chroma and the keyword index and export code records during a short offline window. Recreate an empty `codebase` collection and verify the non-code inventories before reopening the API.
+- [ ] Run bounded code reconciliation through the API. The method-complete trial estimates 39,055 chunks, with cached embeddings reused by provider, model and text hash. Live rollout requires review of the corpus gates.
 
 5c–5g first item
 - [x] Cache health parity for at least 60 seconds between refreshes. Serve the cached value and keep parity counting off the health request path.
@@ -279,7 +280,8 @@ To do
 
 5d. Coverage
 - [x] Get owner approval for the project list. Add fill-map, fill-map-hub, remote-play at `/home/bsdev/BS/remote-play/app`, battlesim, battleintel, bsbuilds, bslink, bsgazette, bsclaim, thevault and `/home/bsdev/BS/agent-bridge-II` under `TailAgent`. Remove ScraptRunBot and bsvmadminbot. Leave bschat out.
-- [ ] Use tracked files from `git ls-files` for Git project roots, then apply existing extension and ignore rules. Retain the filesystem scan for non-Git project roots. Dry-run chunk counts before ingesting through the existing queue.
+- [x] Use tracked files from `git ls-files` for Git roots with the existing extension and ignore rules. Retain the filesystem scan for other roots. Dry-run chunk counts before embedding.
+- [x] Implement the bounded project reconciliation used by the rebuild and daily sweeps. It checks hashes for new and changed files, removes out-of-scope paths and skips unchanged chunks. The watcher skips untracked Git code and shares the file replacement path.
 - [ ] Documents (D4): if approved, enable as keyword-only, run the eval, keep only if no measure regresses.
 
 5e. One config
