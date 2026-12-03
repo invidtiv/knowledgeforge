@@ -344,3 +344,12 @@ When an ingest (300 s for a file or 600 s for a project) or memory-card
 answer (300 s) exceeds the MCP client's response timeout, the tool
 reports that the operation may still be running. A response timeout does
 not cancel the server's work.
+
+MCP dispatch runs up to eight tool bodies concurrently per server
+process. API mode shares one HTTPX client across those workers. HTTPX
+supports sharing its synchronous client between threads, and its pool
+allows eight simultaneous connections and eight idle keep-alives.
+Per-call payloads and headers stay local to each request. When using
+the explicit engine backend, one lock serializes the tool bodies
+inside that process. The lock does not coordinate ownership with the
+REST API or other embedded MCP processes.

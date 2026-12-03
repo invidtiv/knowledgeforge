@@ -3,33 +3,60 @@ import os
 import json
 import logging
 import sys
+import threading
+from functools import partial, wraps
+
+import anyio
 from mcp.server.fastmcp import FastMCP
 
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
 from knowledgeforge.core.models import MemoryCard, SearchKnowledgeResponse
-from knowledgeforge.interfaces.mcp_api_client import KnowledgeForgeAPIClient
+from knowledgeforge.interfaces.mcp_api_client import MCP_API_CONCURRENCY, KnowledgeForgeAPIClient
 
 logger = logging.getLogger(__name__)
 
 # Create MCP server
 mcp = FastMCP("KnowledgeForge")
 
-# Global engine instance (lazy initialized)
+# Backend and dispatch state shared by all sessions in this process.
 _engine = None
 _surface = "mcp-stdio"
+_backend_lock = threading.Lock()
+_engine_tool_lock = threading.Lock()
+_tool_workers = anyio.CapacityLimiter(MCP_API_CONCURRENCY)
+
 
 def get_engine() -> KnowledgeForgeEngine | KnowledgeForgeAPIClient:
     global _engine
-    if _engine is None:
-        backend = os.getenv("KNOWLEDGEFORGE_MCP_BACKEND", "api").strip().lower()
-        if backend == "engine":
-            _engine = KnowledgeForgeEngine(KnowledgeForgeConfig.load_config())
-        elif backend == "api":
-            _engine = KnowledgeForgeAPIClient(os.getenv("KNOWLEDGEFORGE_API_URL", "http://127.0.0.1:8742"))
-        else:
-            raise ValueError(f"Unsupported KnowledgeForge MCP backend: {backend}")
-    return _engine
+    with _backend_lock:
+        if _engine is None:
+            backend = os.getenv("KNOWLEDGEFORGE_MCP_BACKEND", "api").strip().lower()
+            if backend == "engine":
+                _engine = KnowledgeForgeEngine(KnowledgeForgeConfig.load_config())
+            elif backend == "api":
+                url = os.getenv("KNOWLEDGEFORGE_API_URL", "http://127.0.0.1:8742")
+                _engine = KnowledgeForgeAPIClient(url)
+            else:
+                raise ValueError(f"Unsupported KnowledgeForge MCP backend: {backend}")
+        return _engine
+
+
+def _run_tool(tool, kwargs):
+    if isinstance(get_engine(), KnowledgeForgeEngine):
+        with _engine_tool_lock:
+            return tool(**kwargs)
+    return tool(**kwargs)
+
+
+def _mcp_tool(tool):
+    """Register an async dispatcher while keeping the tool's public signature."""
+    @wraps(tool)
+    async def dispatch(**kwargs):
+        return await anyio.to_thread.run_sync(partial(_run_tool, tool, kwargs), limiter=_tool_workers)
+
+    mcp.tool()(dispatch)
+    return tool
 
 
 def _fit_search_payload(payload: SearchKnowledgeResponse, limit: int = 14_000) -> SearchKnowledgeResponse:
@@ -48,7 +75,7 @@ def _fit_search_payload(payload: SearchKnowledgeResponse, limit: int = 14_000) -
     return payload
 
 
-@mcp.tool()
+@_mcp_tool
 def search_knowledge(
     query: str,
     project: str = "",
@@ -106,7 +133,7 @@ def search_knowledge(
     return _fit_search_payload(payload) if max_results <= 6 else payload
 
 
-@mcp.tool()
+@_mcp_tool
 def get_knowledge_context(file_path: str, start_line: int = 1, line_count: int = 80) -> dict:
     """Open a search result's ref or a local file path.
 
@@ -121,7 +148,7 @@ def get_knowledge_context(file_path: str, start_line: int = 1, line_count: int =
     return engine.get_knowledge_context(file_path, start_line, line_count, surface=_surface)
 
 
-@mcp.tool()
+@_mcp_tool
 def store_discovery(
     content: str,
     context: str = "",
@@ -158,7 +185,7 @@ def store_discovery(
     return f"Discovery stored (ID: {discovery.discovery_id[:8]}...)\nCategory: {discovery.category}\nSeverity: {discovery.severity}"
 
 
-@mcp.tool()
+@_mcp_tool
 def search_semantic_memory(
     query: str,
     record_type: str = "",
@@ -202,7 +229,7 @@ def search_semantic_memory(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def list_semantic_memory(
     record_type: str = "",
     project: str = "",
@@ -236,7 +263,7 @@ def list_semantic_memory(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def store_memory_card(
     memory_type: str,
     title: str,
@@ -282,7 +309,7 @@ def store_memory_card(
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def search_memory_cards(
     query: str,
     project: str = "",
@@ -331,7 +358,7 @@ def search_memory_cards(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def list_memory_cards(
     project: str = "",
     memory_type: str = "",
@@ -361,7 +388,7 @@ def list_memory_cards(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def answer_memory_cards(
     question: str,
     project: str = "",
@@ -408,7 +435,7 @@ def answer_memory_cards(
     return response.model_dump()
 
 
-@mcp.tool()
+@_mcp_tool
 def get_memory_card_audit() -> str:
     """Show structured memory card counts by status/type/project."""
     engine = get_engine()
@@ -429,7 +456,7 @@ def get_memory_card_audit() -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def get_semantic_audit() -> str:
     """Show lifecycle, linkback, stale-review, and coverage audit data for semantic memory.
     Includes actionable recommendations for each issue found."""
@@ -481,7 +508,7 @@ def get_semantic_audit() -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def suggest_semantic_promotions(project: str = "", limit: int = 20) -> str:
     """Suggest confirmed discoveries that should likely be promoted into semantic memory.
     Includes copy-paste CLI commands for each suggestion."""
@@ -496,7 +523,7 @@ def suggest_semantic_promotions(project: str = "", limit: int = 20) -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def generate_project_overview(project: str) -> str:
     """Generate and store a first-pass semantic project overview."""
     engine = get_engine()
@@ -504,7 +531,7 @@ def generate_project_overview(project: str) -> str:
     return f"Generated project overview: {record.title} (ID: {record.record_id})"
 
 
-@mcp.tool()
+@_mcp_tool
 def bootstrap_project_semantic_coverage(project: str) -> str:
     """Bootstrap semantic coverage for a project with an overview and promotion suggestions."""
     engine = get_engine()
@@ -517,12 +544,12 @@ def bootstrap_project_semantic_coverage(project: str) -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def get_project_context(project: str) -> str:
     """Get code, memory and recent discovery context for a project."""
     return get_engine().get_project_context(project, surface=_surface)
 
-@mcp.tool()
+@_mcp_tool
 def list_projects() -> str:
     """List all indexed projects with their stats."""
     engine = get_engine()
@@ -539,7 +566,7 @@ def list_projects() -> str:
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def ingest_path(path: str, project_name: str = "") -> str:
     """Trigger ingestion of a file or directory into the knowledge base.
 
@@ -566,7 +593,7 @@ def ingest_path(path: str, project_name: str = "") -> str:
             f"({result.duration_seconds}s){errors_str}")
 
 
-@mcp.tool()
+@_mcp_tool
 def get_discoveries(
     project: str = "",
     unconfirmed_only: bool = False,
@@ -601,7 +628,7 @@ def get_discoveries(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def search_conversations(
     query: str,
     project: str = "",
@@ -657,7 +684,7 @@ def search_conversations(
     return "\n".join(lines)
 
 
-@mcp.tool()
+@_mcp_tool
 def read_conversation(
     session_id: str,
     start_line: int = 0,
@@ -679,7 +706,7 @@ def read_conversation(
     )
 
 
-@mcp.tool()
+@_mcp_tool
 def import_ob1_thoughts(
     supabase_url: str,
     supabase_key: str,
@@ -710,7 +737,7 @@ def import_ob1_thoughts(
     return f"Imported {result['imported']} OB1 thoughts into KnowledgeForge documents collection."
 
 
-@mcp.tool()
+@_mcp_tool
 def export_discoveries_to_ob1(
     supabase_url: str,
     supabase_key: str,

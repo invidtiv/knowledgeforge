@@ -343,3 +343,58 @@ def test_mcp_long_request_timeout_warns_that_work_may_continue(operation, monkey
                 adapter.ingest_file("example.py")
             else:
                 adapter.answer_memory_cards(question="test")
+
+
+def test_mcp_tool_definitions_match_pre_threading_wire_schema():
+    import hashlib
+
+    tools = asyncio.run(mcp_server.mcp.list_tools())
+    assert len(tools) == 22
+    definitions = [
+        tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools
+    ]
+    wire = json.dumps(definitions, ensure_ascii=False, separators=(",", ":")).encode()
+    # Captured at 87660cf before wrapping dispatch in the worker pool.
+    assert hashlib.sha256(wire).hexdigest() == "fe1a3fd10784264c344dd241ec28863ba24527b2199f9e5da012af8c58fd2d3a"
+
+
+@pytest.mark.parametrize("backend", ["api", "engine"])
+def test_mcp_dispatch_bounds_calls_and_serializes_embedded_engine(engine, monkeypatch, backend):
+    from threading import Lock
+    import time
+
+    from knowledgeforge.core.models import SearchKnowledgeResponse
+    from knowledgeforge.interfaces.mcp_api_client import MCP_API_CONCURRENCY, KnowledgeForgeAPIClient
+
+    client = KnowledgeForgeAPIClient("http://127.0.0.1:8742") if backend == "api" else engine
+    active = max_active = 0
+    count_lock = Lock()
+
+    def search(**kwargs):
+        nonlocal active, max_active
+        with count_lock:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.03)
+        with count_lock:
+            active -= 1
+        return SearchKnowledgeResponse(confidence="low", note="No matching results were found.", results=[])
+
+    monkeypatch.setattr(client, "search_knowledge", search)
+    monkeypatch.setattr(mcp_server, "_engine", client)
+
+    async def dispatch():
+        return await asyncio.gather(*(
+            mcp_server.mcp.call_tool("search_knowledge", {"query": "needle"}) for _ in range(16)
+        ))
+
+    try:
+        replies = asyncio.run(dispatch())
+    finally:
+        if backend == "api":
+            client.close()
+    assert len(replies) == 16
+    if backend == "engine":
+        assert max_active == 1
+    else:
+        assert 1 < max_active <= MCP_API_CONCURRENCY

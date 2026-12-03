@@ -12,11 +12,20 @@ from knowledgeforge.core.models import (
 )
 
 
+MCP_API_CONCURRENCY = 8
+
+
 class KnowledgeForgeAPIClient:
     def __init__(self, base_url: str):
         self.base_url = base_url.rstrip("/")
         self._client = httpx.Client(
-            base_url=self.base_url, timeout=httpx.Timeout(120, connect=5), trust_env=False
+            base_url=self.base_url,
+            timeout=httpx.Timeout(120, connect=5),
+            limits=httpx.Limits(
+                max_connections=MCP_API_CONCURRENCY,
+                max_keepalive_connections=MCP_API_CONCURRENCY,
+            ),
+            trust_env=False,
         )
 
     def close(self):
