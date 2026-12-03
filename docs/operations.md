@@ -275,3 +275,55 @@ writers, preview the stored metadata changes with
 to check it reports zero changes. The migration preserves note IDs and
 embeddings. It stops before writing if canonicalization would collide
 with another memory card's deduplication hash.
+
+## MCP API backend (Phase 5a/5e)
+
+The default MCP backend delegates to the loopback REST API on port 8742. MCP
+retains its tool schemas and formats the REST results for agents. The API owns
+the persistent vector store. The lightweight watcher and the scheduled ingest
+queue already use REST.
+
+All routes below are under `/api/v1`. The search envelope and formatted project
+context require a direct loopback connection.
+
+| MCP tool | REST route |
+|---|---|
+| search_knowledge | POST /search_knowledge/envelope |
+| get_knowledge_context | POST /context |
+| store_discovery | POST /discoveries |
+| search_semantic_memory | POST /semantic-records/search |
+| list_semantic_memory | GET /semantic-records |
+| store_memory_card | POST /memory-cards |
+| search_memory_cards | POST /memory-cards/search |
+| list_memory_cards | GET /memory-cards |
+| answer_memory_cards | POST /memory-cards/answer |
+| get_memory_card_audit | GET /memory-cards/audit |
+| get_semantic_audit | GET /semantic-records/audit |
+| suggest_semantic_promotions | POST /semantic-records/suggest-promotions |
+| generate_project_overview | POST /semantic-records/generate-overview |
+| bootstrap_project_semantic_coverage | POST /semantic-records/bootstrap-project |
+| get_project_context | GET /projects/context |
+| list_projects | GET /projects |
+| ingest_path | POST /ingest |
+| get_discoveries | GET /discoveries |
+| search_conversations | POST /conversations/search |
+| read_conversation | GET /conversations/{session_id} |
+| import_ob1_thoughts | POST /bridge/ob1/import |
+| export_discoveries_to_ob1 | POST /bridge/ob1/export |
+
+For deployment, install the tracked
+`systemd/knowledgeforge-mcp.service.d/10-api-backend.conf` under the user
+systemd unit directory, reload systemd, and restart MCP with the watchdog
+paused. Archive `~/.config/knowledgeforge/config.yaml` with a dated suffix
+after checking callers use the repository config. Leave the secrets loader
+and its files in place. Start a fresh stdio session to verify the new
+`.mcp.json`. Check with
+`lsof ~/.local/share/knowledgeforge/chromadb/chroma.sqlite3` after search and
+verify the surviving holder belongs to the API unit.
+
+For direct maintenance scripts under `scripts/`, stop the watchdog and ingest
+queue timers and the services that open the store before running maintenance.
+Verify there are no remaining file holders. With the API stopped, an isolated
+MCP session can explicitly use `KNOWLEDGEFORGE_MCP_BACKEND=engine` and the
+repository config. End that session before restoring service. The default
+backend reports an unreachable API without opening the local store.

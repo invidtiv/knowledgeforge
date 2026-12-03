@@ -5,10 +5,10 @@ import logging
 import sys
 from mcp.server.fastmcp import FastMCP
 
-from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
-from knowledgeforge.core.models import Chunk, MemoryCard, SearchKnowledgeResponse
+from knowledgeforge.core.models import MemoryCard, SearchKnowledgeResponse
+from knowledgeforge.interfaces.mcp_api_client import KnowledgeForgeAPIClient
 
 logger = logging.getLogger(__name__)
 
@@ -19,11 +19,16 @@ mcp = FastMCP("KnowledgeForge")
 _engine = None
 _surface = "mcp-stdio"
 
-def get_engine() -> KnowledgeForgeEngine:
+def get_engine() -> KnowledgeForgeEngine | KnowledgeForgeAPIClient:
     global _engine
     if _engine is None:
-        config = KnowledgeForgeConfig.load_config()
-        _engine = KnowledgeForgeEngine(config)
+        backend = os.getenv("KNOWLEDGEFORGE_MCP_BACKEND", "api").strip().lower()
+        if backend == "engine":
+            _engine = KnowledgeForgeEngine(KnowledgeForgeConfig.load_config())
+        elif backend == "api":
+            _engine = KnowledgeForgeAPIClient(os.getenv("KNOWLEDGEFORGE_API_URL", "http://127.0.0.1:8742"))
+        else:
+            raise ValueError(f"Unsupported KnowledgeForge MCP backend: {backend}")
     return _engine
 
 
@@ -321,7 +326,7 @@ def search_memory_cards(
         title = meta.get("title", "")
         if title:
             lines.append(f"Title: {title}")
-        lines.append(engine.memory_card_body(result.content, meta)[:2000])
+        lines.append(KnowledgeForgeEngine.memory_card_body(result.content, meta)[:2000])
         lines.append("")
     return "\n".join(lines)
 
@@ -514,53 +519,8 @@ def bootstrap_project_semantic_coverage(project: str) -> str:
 
 @mcp.tool()
 def get_project_context(project: str) -> str:
-    """Get a high-level overview of a project: file summaries, architecture notes,
-    recent discoveries, and key documentation.
-
-    Args:
-        project: Project name to get context for
-    """
-    engine = get_engine()
-
-    # Search for project overview content
-    docs = None
-    if getattr(engine.config, "documents_enabled", True):
-        docs = engine.search(query=f"{project} architecture overview", project=project,
-                            collections=[engine.config.docs_collection], surface=_surface, tool="get_project_context", n_results=3)
-    code = engine.search(query=f"{project} main entry point", project=project,
-                        collections=[engine.config.code_collection], surface=_surface, tool="get_project_context", n_results=3)
-    memory = engine.search_memory_cards(query=f"{project} decisions constraints failed attempts", project=project, max_results=5, surface=_surface, tool="get_project_context")
-    discoveries = engine.get_discoveries(project=project)
-
-    lines = [f"# Project Context: {project}\n"]
-
-    if docs is not None:
-        lines.append("## Documentation")
-        for r in docs.results:
-            source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
-            lines.append(f"- [{source}] {r.content[:200]}")
-
-    lines.append("\n## Code")
-    for r in code.results:
-        source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
-        symbol = r.metadata.get("symbol_name", "")
-        lines.append(f"- [{source}] {symbol}: {r.content[:150]}")
-
-    lines.append("\n## Structured Memory")
-    for r in memory.results:
-        meta = r.metadata or {}
-        lines.append(
-            f"- [{meta.get('type', '?')}] {meta.get('title', '')} "
-            f"(status={meta.get('status', '?')}, truth={meta.get('current_truth', False)})"
-        )
-
-    lines.append(f"\n## Discoveries ({len(discoveries)} total)")
-    for d in discoveries[:5]:
-        status = "✓" if d.confirmed else "?"
-        lines.append(f"- [{status}] [{d.category}] {d.content[:100]}")
-
-    return "\n".join(lines)
-
+    """Get code, memory and recent discovery context for a project."""
+    return get_engine().get_project_context(project, surface=_surface)
 
 @mcp.tool()
 def list_projects() -> str:
@@ -739,51 +699,15 @@ def import_ob1_thoughts(
         since: Only import thoughts created after this ISO date (optional)
         type_filter: Filter by thought type in metadata (optional)
     """
-    engine = get_engine()
-    bridge = OB1Bridge(supabase_url, supabase_key)
-
-    thoughts = bridge.fetch_ob1_thoughts(
-        limit=limit,
-        since=since or None,
-        type_filter=type_filter or None,
+    result = get_engine().import_ob1_thoughts(
+        supabase_url=supabase_url, supabase_key=supabase_key,
+        limit=limit, since=since, type_filter=type_filter,
     )
-
-    if not thoughts:
+    if result.get("reason") == "documents_disabled":
+        return f"Skipped {result['skipped']} OB1 thoughts because KnowledgeForge documents are disabled."
+    if not result["imported"]:
         return "No OB1 thoughts found matching criteria."
-
-    chunks = []
-    for thought in thoughts:
-        fingerprint = bridge._content_fingerprint(thought.get("content", ""))
-        metadata = thought.get("metadata", {})
-        topics = metadata.get("topics", [])
-        project = topics[0] if isinstance(topics, list) and topics else "ob1"
-
-        chunk = Chunk(
-            chunk_id=f"ob1_thought_{thought['id']}_0",
-            content=thought["content"],
-            file_path=f"ob1://thoughts/{thought['id']}",
-            content_hash=fingerprint,
-            chunk_index=0,
-            chunk_type="thought",
-            trust_level="T3",
-            project_name=project,
-            created_at=thought.get("created_at", ""),
-            updated_at=thought.get("updated_at", ""),
-        )
-        chunks.append(chunk)
-
-    if not getattr(engine.config, "documents_enabled", True):
-        return f"Skipped {len(chunks)} OB1 thoughts because KnowledgeForge documents are disabled."
-
-    engine.store.add(
-        collection="documents",
-        ids=[c.chunk_id for c in chunks],
-        documents=[c.content for c in chunks],
-        embeddings=engine._embed_for_ingest([c.content for c in chunks]),
-        metadatas=[c.to_metadata() for c in chunks],
-    )
-
-    return f"Imported {len(chunks)} OB1 thoughts into KnowledgeForge documents collection."
+    return f"Imported {result['imported']} OB1 thoughts into KnowledgeForge documents collection."
 
 
 @mcp.tool()
@@ -804,19 +728,10 @@ def export_discoveries_to_ob1(
         project: Filter discoveries by project (optional)
         confirmed_only: Only export confirmed discoveries (default true)
     """
-    engine = get_engine()
-    bridge = OB1Bridge(supabase_url, supabase_key)
-
-    discoveries = engine.get_discoveries(
-        project=project or None,
-        unconfirmed_only=False,
+    result = get_engine().export_discoveries_to_ob1(
+        supabase_url=supabase_url, supabase_key=supabase_key,
+        project=project, skip_unconfirmed=confirmed_only,
     )
-
-    result = bridge.export_discoveries_to_ob1(
-        discoveries,
-        skip_unconfirmed=confirmed_only,
-    )
-
     return f"Export complete: {result['synced']} synced, {result['skipped']} skipped, {result['failed']} failed."
 
 

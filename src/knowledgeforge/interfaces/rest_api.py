@@ -260,6 +260,13 @@ def _direct_loopback(request: Request) -> bool:
         return False
 
 
+def _telemetry_surface(request: Request) -> str:
+    surface = request.headers.get("x-knowledgeforge-surface")
+    if surface in {"a2a", "mcp-http", "mcp-stdio"} and _direct_loopback(request):
+        return surface
+    return "rest"
+
+
 @app.get("/api/v1/queries", include_in_schema=False)
 def query_events(request: Request, since: datetime | None = None,
                  limit: int = Query(default=100, ge=1, le=1000)):
@@ -297,40 +304,52 @@ async def search(request: SearchRequest, http_request: Request):
         confirmed_only=request.confirmed_only,
         n_results=request.n_results,
         min_score=request.min_score,
-        surface=("a2a" if _direct_loopback(http_request) and
-                 http_request.headers.get("x-knowledgeforge-surface") == "a2a" else "rest"),
+        surface=_telemetry_surface(http_request),
     )
+
+
+def _snippet_search_args(request: SearchRequest) -> dict:
+    return request.model_dump(
+        exclude={"n_results", "min_score", "max_results", "min_score_threshold"}
+    ) | {
+        "max_results": request.max_results if request.n_results is None else request.n_results,
+        "min_score_threshold": (
+            request.min_score_threshold if request.min_score is None else request.min_score
+        ),
+    }
 
 
 @app.post("/api/v1/search_knowledge", response_model=list[SearchSnippet])
-async def search_knowledge(request: SearchRequest):
+async def search_knowledge(request: SearchRequest, http_request: Request):
     """Lean hybrid search endpoint for Search-then-Get workflows."""
-    engine = get_engine()
-    return engine.search_snippets(
-        query=request.query,
-        project=request.project,
-        max_results=request.max_results if request.n_results is None else request.n_results,
-        min_score_threshold=(
-            request.min_score_threshold
-            if request.min_score is None
-            else request.min_score
-        ),
-        collections=request.collections,
-        tags=request.tags,
-        language=request.language,
-        category=request.category,
-        confirmed_only=request.confirmed_only,
-        surface="rest",
+    return get_engine().search_snippets(
+        **_snippet_search_args(request), surface=_telemetry_surface(http_request)
     )
 
 
+@app.post("/api/v1/search_knowledge/envelope", include_in_schema=False)
+async def search_knowledge_envelope(request: SearchRequest, http_request: Request):
+    if not _direct_loopback(http_request):
+        raise HTTPException(status_code=404, detail="Not found")
+    return get_engine().search_knowledge(
+        **_snippet_search_args(request), surface=_telemetry_surface(http_request)
+    )
+
+
+@app.get("/api/v1/projects/context", include_in_schema=False)
+async def project_context(project: str, http_request: Request):
+    if not _direct_loopback(http_request):
+        raise HTTPException(status_code=404, detail="Not found")
+    return get_engine().get_project_context(project, surface=_telemetry_surface(http_request))
+
+
 @app.post("/api/v1/context")
-async def get_knowledge_context(request: KnowledgeContextRequest):
+async def get_knowledge_context(request: KnowledgeContextRequest, http_request: Request):
     """Read exact line windows from local files after search hits."""
     engine = get_engine()
     try:
         return engine.get_knowledge_context(
-            request.file_path, request.start_line, request.line_count, surface="rest"
+            request.file_path, request.start_line, request.line_count, surface=_telemetry_surface(http_request)
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -389,7 +408,7 @@ async def create_semantic_record(request: SemanticRecordRequest):
 
 
 @app.post("/api/v1/semantic-records/search", response_model=SearchResponse)
-async def search_semantic_records(request: SearchRequest):
+async def search_semantic_records(request: SearchRequest, http_request: Request):
     """Search semantic collections only."""
     engine = get_engine()
     record_type = None
@@ -403,7 +422,7 @@ async def search_semantic_records(request: SearchRequest):
         project=request.project,
         max_results=request.max_results if request.n_results is None else request.n_results,
         min_score_threshold=request.min_score_threshold if request.min_score is None else request.min_score,
-        surface="rest",
+        surface=_telemetry_surface(http_request),
     )
 
 
@@ -422,17 +441,17 @@ async def suggest_promotions(request: SemanticBootstrapRequest):
 
 
 @app.post("/api/v1/semantic-records/generate-overview", response_model=SemanticRecord)
-async def generate_project_overview(request: SemanticBootstrapRequest):
+async def generate_project_overview(request: SemanticBootstrapRequest, http_request: Request):
     """Generate and store a first-pass project overview."""
     engine = get_engine()
-    return engine.generate_project_overview(request.project, surface="rest")
+    return engine.generate_project_overview(request.project, surface=_telemetry_surface(http_request))
 
 
 @app.post("/api/v1/semantic-records/bootstrap-project")
-async def bootstrap_project_semantic_coverage(request: SemanticBootstrapRequest):
+async def bootstrap_project_semantic_coverage(request: SemanticBootstrapRequest, http_request: Request):
     """Bootstrap semantic coverage for a project."""
     engine = get_engine()
-    return engine.bootstrap_project_semantic_coverage(request.project, surface="rest")
+    return engine.bootstrap_project_semantic_coverage(request.project, surface=_telemetry_surface(http_request))
 
 
 @app.get("/api/v1/semantic-records")
@@ -536,7 +555,7 @@ async def list_memory_cards(
 
 
 @app.post("/api/v1/memory-cards/search", response_model=SearchResponse)
-async def search_memory_cards(request: SearchRequest):
+async def search_memory_cards(request: SearchRequest, http_request: Request):
     """Search extracted memory cards only."""
     engine = get_engine()
     memory_type = None
@@ -548,7 +567,7 @@ async def search_memory_cards(request: SearchRequest):
         memory_type=memory_type,
         max_results=request.max_results if request.n_results is None else request.n_results,
         min_score_threshold=request.min_score_threshold if request.min_score is None else request.min_score,
-        surface="rest",
+        surface=_telemetry_surface(http_request),
     )
 
 
@@ -812,7 +831,7 @@ async def delete_documents(
 
 
 @app.post("/api/v1/conversations/search", response_model=SearchResponse)
-async def search_conversations(request: ConversationSearchRequest):
+async def search_conversations(request: ConversationSearchRequest, http_request: Request):
     """
     Search past conversations semantically.
 
@@ -834,7 +853,7 @@ async def search_conversations(request: ConversationSearchRequest):
         before=request.before,
         n_results=request.n_results,
         min_score=request.min_score,
-        surface="rest",
+        surface=_telemetry_surface(http_request),
     )
 
 
@@ -905,80 +924,13 @@ async def get_conversation(
 @app.post("/api/v1/bridge/ob1/import")
 async def import_ob1_thoughts(req: OB1ImportRequest):
     """Import OB1 thoughts into KnowledgeForge as indexed documents."""
-    engine = get_engine()
-    bridge = OB1Bridge(req.supabase_url, req.supabase_key, req.access_key)
-
-    thoughts = bridge.fetch_ob1_thoughts(
-        limit=req.limit,
-        since=req.since or None,
-        type_filter=req.type_filter or None,
-    )
-
-    if not thoughts:
-        return {"imported": 0, "message": "No thoughts found"}
-
-    # Convert thoughts to chunks and store
-    chunks = []
-    for thought in thoughts:
-        fingerprint = bridge._content_fingerprint(thought.get("content", ""))
-        metadata = thought.get("metadata", {})
-        topics = metadata.get("topics", [])
-        project = (
-            topics[0]
-            if isinstance(topics, list) and topics
-            else "ob1"
-        )
-        chunk = Chunk(
-            chunk_id=f"ob1_thought_{thought['id']}_0",
-            content=thought["content"],
-            file_path=f"ob1://thoughts/{thought['id']}",
-            content_hash=fingerprint,
-            chunk_index=0,
-            chunk_type="thought",
-            trust_level="T3",
-            project_name=project,
-            created_at=thought.get("created_at", datetime.now(timezone.utc).isoformat()),
-            updated_at=thought.get("updated_at", datetime.now(timezone.utc).isoformat()),
-        )
-        chunks.append(chunk)
-
-    if not getattr(engine.config, "documents_enabled", True):
-        return {
-            "imported": 0,
-            "skipped": len(chunks),
-            "reason": "documents_disabled",
-            "thought_ids": [t["id"] for t in thoughts],
-        }
-
-    # Store in documents collection
-    engine.store.add(
-        collection="documents",
-        ids=[c.chunk_id for c in chunks],
-        documents=[c.content for c in chunks],
-        embeddings=engine._embed_for_ingest([c.content for c in chunks]),
-        metadatas=[c.to_metadata() for c in chunks],
-    )
-
-    return {"imported": len(chunks), "thought_ids": [t["id"] for t in thoughts]}
+    return get_engine().import_ob1_thoughts(**req.model_dump())
 
 
 @app.post("/api/v1/bridge/ob1/export")
 async def export_to_ob1(req: OB1ExportRequest):
     """Export confirmed KF discoveries to OB1 as thoughts."""
-    engine = get_engine()
-    bridge = OB1Bridge(req.supabase_url, req.supabase_key, req.access_key)
-
-    discoveries = engine.get_discoveries(
-        project=req.project or None,
-        unconfirmed_only=False,
-    )
-
-    result = bridge.export_discoveries_to_ob1(
-        discoveries,
-        skip_unconfirmed=req.skip_unconfirmed,
-    )
-
-    return result
+    return get_engine().export_discoveries_to_ob1(**req.model_dump())
 
 
 @app.get("/api/v1/bridge/ob1/status")

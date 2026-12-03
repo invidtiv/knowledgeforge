@@ -4,7 +4,8 @@
             "command": "python",
             "args": ["-m", "knowledgeforge.interfaces.mcp_server"],
             "env": {
-                "KNOWLEDGEFORGE_CONFIG": "~/.config/knowledgeforge/config.yaml"
+                "KNOWLEDGEFORGE_CONFIG": "/home/bsdev/knowledgeforge/config.yaml",
+                "KNOWLEDGEFORGE_API_URL": "http://127.0.0.1:8742"
             }
         }
     }

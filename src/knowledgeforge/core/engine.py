@@ -1945,6 +1945,119 @@ class KnowledgeForgeEngine:
         logger.debug(f"System stats: {stats}")
         return stats
 
+    def get_project_context(self, project: str, *, surface: str = "cli") -> str:
+        """Summarize indexed documentation, code, memory and discoveries."""
+        # Search for project overview content
+        docs = None
+        if getattr(self.config, "documents_enabled", True):
+            docs = self.search(query=f"{project} architecture overview", project=project,
+                                collections=[self.config.docs_collection], surface=surface, tool="get_project_context", n_results=3)
+        code = self.search(query=f"{project} main entry point", project=project,
+                            collections=[self.config.code_collection], surface=surface, tool="get_project_context", n_results=3)
+        memory = self.search_memory_cards(query=f"{project} decisions constraints failed attempts", project=project, max_results=5, surface=surface, tool="get_project_context")
+        discoveries = self.get_discoveries(project=project)
+
+        lines = [f"# Project Context: {project}\n"]
+
+        if docs is not None:
+            lines.append("## Documentation")
+            for r in docs.results:
+                source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
+                lines.append(f"- [{source}] {r.content[:200]}")
+
+        lines.append("\n## Code")
+        for r in code.results:
+            source = r.metadata.get("file_path") or r.metadata.get("source_file", "?")
+            symbol = r.metadata.get("symbol_name", "")
+            lines.append(f"- [{source}] {symbol}: {r.content[:150]}")
+
+        lines.append("\n## Structured Memory")
+        for r in memory.results:
+            meta = r.metadata or {}
+            lines.append(
+                f"- [{meta.get('type', '?')}] {meta.get('title', '')} "
+                f"(status={meta.get('status', '?')}, truth={meta.get('current_truth', False)})"
+            )
+
+        lines.append(f"\n## Discoveries ({len(discoveries)} total)")
+        for d in discoveries[:5]:
+            status = "✓" if d.confirmed else "?"
+            lines.append(f"- [{status}] [{d.category}] {d.content[:100]}")
+
+        return "\n".join(lines)
+
+    def import_ob1_thoughts(
+        self, supabase_url: str, supabase_key: str, access_key: str = "",
+        limit: int = 50, since: str = "", type_filter: str = "",
+    ) -> dict:
+        """Fetch OB1 thoughts and index them as documents."""
+        bridge = OB1Bridge(supabase_url, supabase_key, access_key)
+
+        thoughts = bridge.fetch_ob1_thoughts(
+            limit=limit,
+            since=since or None,
+            type_filter=type_filter or None,
+        )
+
+        if not thoughts:
+            return {"imported": 0, "message": "No thoughts found"}
+
+        # Convert thoughts to chunks and store
+        chunks = []
+        for thought in thoughts:
+            fingerprint = bridge._content_fingerprint(thought.get("content", ""))
+            metadata = thought.get("metadata", {})
+            topics = metadata.get("topics", [])
+            project = (
+                topics[0]
+                if isinstance(topics, list) and topics
+                else "ob1"
+            )
+            chunk = Chunk(
+                chunk_id=f"ob1_thought_{thought['id']}_0",
+                content=thought["content"],
+                file_path=f"ob1://thoughts/{thought['id']}",
+                content_hash=fingerprint,
+                chunk_index=0,
+                chunk_type="thought",
+                trust_level="T3",
+                project_name=project,
+                created_at=thought.get("created_at", datetime.now(timezone.utc).isoformat()),
+                updated_at=thought.get("updated_at", datetime.now(timezone.utc).isoformat()),
+            )
+            chunks.append(chunk)
+
+        if not self._documents_enabled():
+            return {
+                "imported": 0,
+                "skipped": len(chunks),
+                "reason": "documents_disabled",
+                "thought_ids": [t["id"] for t in thoughts],
+            }
+
+        # Store in documents collection
+        self._store_chunk_list(self.config.docs_collection, chunks)
+        return {"imported": len(chunks), "thought_ids": [t["id"] for t in thoughts]}
+
+    def export_discoveries_to_ob1(
+        self, supabase_url: str, supabase_key: str, access_key: str = "",
+        skip_unconfirmed: bool = True, project: str = "", limit: int = 50,
+    ) -> dict:
+        """Export discoveries with the supplied OB1 bridge credentials."""
+        bridge = OB1Bridge(supabase_url, supabase_key, access_key)
+
+        discoveries = self.get_discoveries(
+            project=project or None,
+            unconfirmed_only=False,
+        )
+
+        return bridge.export_discoveries_to_ob1(
+            discoveries,
+            skip_unconfirmed=skip_unconfirmed,
+        )
+
+
+
     def get_project_audit(self) -> dict:
         """Return a health/audit summary for configured projects."""
         projects = self.list_projects()

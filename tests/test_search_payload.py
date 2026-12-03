@@ -145,3 +145,109 @@ def test_synthetic_alias_collision_is_rejected_before_updates(tmp_path):
     with pytest.raises(ValueError, match="would collide"):
         engine.migrate_project_aliases(dry_run=False)
     assert engine.memory_registry.get_card(original.card_id).project == "Former"
+
+
+def test_mcp_api_backend_preserves_search_and_context(engine, monkeypatch):
+    from knowledgeforge.interfaces.mcp_api_client import KnowledgeForgeAPIClient
+
+    content = "needle " + "x" * 1400
+    discovery = engine.store_discovery(content, project="canonical")
+    args = {"query": "needle", "project": "canonical", "collections": "discoveries"}
+    direct = mcp_server.search_knowledge(**args)
+
+    with TestClient(rest_api.app, client=("127.0.0.1", 12345)) as transport:
+        adapter = KnowledgeForgeAPIClient("http://127.0.0.1:8742")
+        adapter.close()
+        monkeypatch.setattr(adapter, "_client", transport)
+        monkeypatch.setattr(mcp_server, "_engine", adapter)
+        forwarded = mcp_server.search_knowledge(**args)
+        assert forwarded == direct
+        assert mcp_server.get_knowledge_context(f"discovery://{discovery.discovery_id}")["content"] == content
+
+        proxy = {"X-KnowledgeForge-Proxy": "gateway", "X-KnowledgeForge-Surface": "mcp-http"}
+        rest_args = {**args, "collections": ["discoveries"]}
+        assert transport.post("/api/v1/search_knowledge/envelope", json=rest_args, headers=proxy).status_code == 404
+        assert transport.get("/api/v1/projects/context", params={"project": "canonical"}, headers=proxy).status_code == 404
+        response = transport.post("/api/v1/search_knowledge", json=rest_args, headers=proxy)
+        assert isinstance(response.json(), list)
+        assert [row["surface"] for row in engine.query_log.events(latest=True)][:2] == ["rest", "mcp-stdio"]
+
+
+def test_mcp_api_down_and_explicit_engine(monkeypatch, engine):
+    import httpx
+
+    from knowledgeforge.interfaces.mcp_api_client import KnowledgeForgeAPIClient
+
+    monkeypatch.setattr(mcp_server, "_engine", None)
+    monkeypatch.delenv("KNOWLEDGEFORGE_MCP_BACKEND", raising=False)
+    monkeypatch.setenv("KNOWLEDGEFORGE_API_URL", "http://127.0.0.1:18742")
+    adapter = mcp_server.get_engine()
+    assert isinstance(adapter, KnowledgeForgeAPIClient)
+    adapter.close()
+
+    def disconnected(request):
+        raise httpx.ConnectError("refused", request=request)
+
+    with httpx.Client(base_url=adapter.base_url, transport=httpx.MockTransport(disconnected)) as client:
+        monkeypatch.setattr(adapter, "_client", client)
+        with pytest.raises(RuntimeError, match="KnowledgeForge API is not reachable at http://127.0.0.1:18742"):
+            mcp_server.search_knowledge("needle")
+
+    monkeypatch.setattr(mcp_server, "_engine", None)
+    monkeypatch.setenv("KNOWLEDGEFORGE_MCP_BACKEND", "engine")
+    monkeypatch.setattr(KnowledgeForgeConfig, "load_config", lambda: engine.config)
+    assert isinstance(mcp_server.get_engine(), KnowledgeForgeEngine)
+
+
+def test_mcp_api_backend_routes_cover_all_tools(engine, monkeypatch, tmp_path):
+    from knowledgeforge.bridges.ob1_bridge import OB1Bridge
+    from knowledgeforge.interfaces.mcp_api_client import KnowledgeForgeAPIClient
+
+    monkeypatch.setattr(engine, "_embed_for_ingest", lambda texts: [[1.0, 0.0] for _ in texts])
+    monkeypatch.setattr(OB1Bridge, "fetch_ob1_thoughts", lambda *args, **kwargs: [
+        {"id": "test", "content": "Synthetic OB1 note"},
+    ])
+    monkeypatch.setattr(OB1Bridge, "export_discoveries_to_ob1", lambda *args, **kwargs: {
+        "synced": 1, "skipped": 0, "failed": 0,
+    })
+    path = tmp_path / "example.py"
+    path.write_text("def needle():\n    return 42\n")
+    monkeypatch.chdir(tmp_path)
+    bridge_args = {"supabase_url": "https://example.invalid", "supabase_key": "test"}
+    cases = {
+        "store_discovery": ({"content": "needle discovery", "project": "canonical"}, "Discovery stored"),
+        "store_memory_card": (
+            {"memory_type": "decision", "title": "needle", "body": "needle result", "project": "canonical"},
+            "Memory card stored",
+        ),
+        "ingest_path": ({"path": path.name}, "Ingestion complete"),
+        "search_knowledge": ({"query": "needle"}, None),
+        "get_knowledge_context": ({"file_path": f"{path.name}:2-2"}, "return 42"),
+        "search_semantic_memory": ({"query": "needle", "record_type": "fact"}, None),
+        "list_semantic_memory": ({"record_type": "fact"}, None),
+        "search_memory_cards": ({"query": "needle", "memory_type": "decision"}, "needle"),
+        "list_memory_cards": ({"memory_type": "decision"}, "needle"),
+        "answer_memory_cards": ({"question": "needle", "use_model": False}, None),
+        "get_memory_card_audit": ({}, None),
+        "get_semantic_audit": ({}, None),
+        "suggest_semantic_promotions": ({"limit": 1}, None),
+        "generate_project_overview": ({"project": "canonical"}, None),
+        "bootstrap_project_semantic_coverage": ({"project": "canonical"}, None),
+        "get_project_context": ({"project": "canonical"}, "# Project Context: canonical"),
+        "list_projects": ({}, None),
+        "get_discoveries": ({"project": "canonical"}, "needle discovery"),
+        "search_conversations": ({"query": "needle"}, None),
+        "read_conversation": ({"session_id": "missing"}, "not found"),
+        "import_ob1_thoughts": (bridge_args, "documents are disabled"),
+        "export_discoveries_to_ob1": (bridge_args, "1 synced"),
+    }
+    assert set(cases) == {tool.name for tool in asyncio.run(mcp_server.mcp.list_tools())}
+    with TestClient(rest_api.app, client=("127.0.0.1", 12345)) as transport:
+        adapter = KnowledgeForgeAPIClient("http://127.0.0.1:8742")
+        adapter.close()
+        monkeypatch.setattr(adapter, "_client", transport)
+        monkeypatch.setattr(mcp_server, "_engine", adapter)
+        for name, (args, expected) in cases.items():
+            output = asyncio.run(mcp_server.mcp.call_tool(name, args))
+            if expected:
+                assert expected in str(output), name

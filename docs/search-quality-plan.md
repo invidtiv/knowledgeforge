@@ -245,10 +245,11 @@ To do
 
 5a. Single owner
 - [ ] Stopgap today: restart `knowledgeforge-mcp.service`; confirm a code search returns vector hits.
-- [ ] Parity table: each of the 22 MCP tools against a REST route; add the missing routes (at least project context).
-- [ ] Add a thin REST client with the method names `mcp_server.py` uses; `get_engine()` returns it when `KNOWLEDGEFORGE_API_URL` is set.
-- [ ] Set `KNOWLEDGEFORGE_API_URL=http://127.0.0.1:8742` in `knowledgeforge-mcp.service` and in `.mcp.json`; keep the in-process engine only behind an explicit `KNOWLEDGEFORGE_MCP_BACKEND=engine`.
-- [ ] CLI commands that open the engine print a warning when the API is running; document "stop services first" for the maintenance scripts in `scripts/`.
+- [x] Parity table: each of the 22 MCP tools against a REST route; add the missing routes (at least project context).
+- [x] Add a thin REST client with the method names `mcp_server.py` uses. `get_engine()` defaults to the API at loopback and honors `KNOWLEDGEFORGE_API_URL`.
+- [x] Prepare the tracked MCP service drop-in and `.mcp.json` with `KNOWLEDGEFORGE_API_URL=http://127.0.0.1:8742`. Keep the in-process engine behind explicit `KNOWLEDGEFORGE_MCP_BACKEND=engine`.
+- [ ] Install the MCP service drop-in and deploy `.mcp.json` after GO.
+- [x] CLI commands that open the engine print a warning when the API is running; document "stop services first" for the maintenance scripts in `scripts/`.
 
 5b. Rebuild the code index
 - [ ] With services stopped and a backup taken, drop and rebuild the `codebase` collection from the approved project list (re-embedding about 8,000 chunks; cost is small, confirm against current pricing before running).
@@ -264,7 +265,8 @@ To do
 - [ ] Documents (D4): if approved, enable as keyword-only, run the eval, keep only if no measure regresses.
 
 5e. One config
-- [ ] Point `.mcp.json` at the repo `config.yaml` (or at the API after 5a); archive `~/.config/knowledgeforge/config.yaml` with a dated suffix. `secrets.env` stays where it is.
+- [x] Point the worktree `.mcp.json` at the API and the repository `config.yaml`.
+- [ ] Archive `~/.config/knowledgeforge/config.yaml` with a dated suffix after deploying 5a. `secrets.env` stays where it is.
 
 5f. Health
 - [ ] `/api/v1/health` reports: parity per collection, a vector self-test per collection, last successful ingest, search error rate over the last hour from the query log.

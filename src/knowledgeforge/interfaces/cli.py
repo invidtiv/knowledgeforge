@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import socket
 import sys
 import typer
 from pathlib import Path
@@ -55,10 +56,24 @@ def _configure_logging() -> None:
     logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
+def _warn_if_api_listening(config: KnowledgeForgeConfig) -> None:
+    try:
+        with socket.create_connection((config.rest_host, config.rest_port), timeout=0.2):
+            pass
+    except OSError:
+        return
+    typer.echo(
+        f"KnowledgeForge API is listening at {config.rest_host}:{config.rest_port}. "
+        "Stop services before opening the same vector store directly.",
+        err=True,
+    )
+
+
 def _get_engine():
     """Lazy engine initialization."""
     from knowledgeforge.core.engine import KnowledgeForgeEngine
     config = KnowledgeForgeConfig.load_config()
+    _warn_if_api_listening(config)
     return KnowledgeForgeEngine(config)
 
 
@@ -177,6 +192,7 @@ def index_reconcile(
     from knowledgeforge.core.engine import KnowledgeForgeEngine
 
     config = KnowledgeForgeConfig.load_config()
+    _warn_if_api_listening(config)
     engine = KnowledgeForgeEngine(config, reconcile_on_startup=False)
     try:
         report = engine.reconcile_keyword_index(collection, dry_run=dry_run)
@@ -191,6 +207,7 @@ def index_normalize_projects(dry_run: bool = typer.Option(False, "--dry-run")):
     from knowledgeforge.core.engine import KnowledgeForgeEngine
 
     config = KnowledgeForgeConfig.load_config()
+    _warn_if_api_listening(config)
     engine = KnowledgeForgeEngine(config, reconcile_on_startup=False)
     report = {
         name: engine.store.normalize_project_metadata(name, dry_run=dry_run)
@@ -205,6 +222,7 @@ def index_migrate_aliases(apply: bool = typer.Option(False, "--apply")):
     from knowledgeforge.core.engine import KnowledgeForgeEngine
 
     config = KnowledgeForgeConfig.load_config()
+    _warn_if_api_listening(config)
     engine = KnowledgeForgeEngine(config, reconcile_on_startup=False)
     try:
         report = engine.migrate_project_aliases(dry_run=not apply)
@@ -1056,7 +1074,12 @@ def queue_run_once(
 ):
     """Run one deterministic project-ingest queue step."""
     from knowledgeforge.ingest_queue import run_once, run_once_via_api
-    result = run_once_via_api() if api else run_once()
+    if api:
+        result = run_once_via_api()
+    else:
+        config = KnowledgeForgeConfig.load_config()
+        _warn_if_api_listening(config)
+        result = run_once(config)
     console.print_json(data=result)
     if result.get("status") in {"api_unavailable", "api_timeout"}:
         raise typer.Exit(1)
