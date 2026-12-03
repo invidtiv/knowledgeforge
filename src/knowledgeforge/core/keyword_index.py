@@ -86,7 +86,8 @@ class KeywordIndex:
             confirmed = "1" if bool(meta.get("confirmed", False)) else "0"
             frontmatter_tags = str(meta.get("frontmatter_tags") or "")
 
-            deletes.append((chunk_id, collection))
+            if remove_ids is None:
+                deletes.append((chunk_id, collection))
             rows.append(
                 (
                     chunk_id,
@@ -103,10 +104,20 @@ class KeywordIndex:
             )
 
         with self._lock, self._conn:
-            self._conn.executemany(
-                "DELETE FROM keyword_chunks WHERE chunk_id = ? AND collection = ?",
-                deletes,
-            )
+            if remove_ids is None:
+                self._conn.executemany(
+                    "DELETE FROM keyword_chunks WHERE chunk_id = ? AND collection = ?",
+                    deletes,
+                )
+            else:
+                ids_to_delete = list(dict.fromkeys(chunk_id for chunk_id, _ in deletes))
+                for offset in range(0, len(ids_to_delete), 900):
+                    batch = ids_to_delete[offset:offset + 900]
+                    placeholders = ", ".join("?" for _ in batch)
+                    self._conn.execute(
+                        f"DELETE FROM keyword_chunks WHERE collection = ? AND chunk_id IN ({placeholders})",
+                        (collection, *batch),
+                    )
             self._conn.executemany(
                 """
                 INSERT INTO keyword_chunks (

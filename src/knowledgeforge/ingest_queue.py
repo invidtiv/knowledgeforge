@@ -183,25 +183,22 @@ def reconcile_code_queue(engine: KnowledgeForgeEngine) -> dict[str, Any]:
         if time.time() - state.get("started_at", 0) < 86400:
             return {"status": "idle", "remaining_projects": 0}
         pending = list(projects)
-        state = {"started_at": time.time(), "empty": {}}
+        state = {"started_at": time.time(), "work": {}}
 
     deadline = time.monotonic() + min(config.queue_time_budget_seconds, 10)
     remaining = config.queue_max_files_per_run
     counts = {"handled": 0, "written": 0, "removed": 0}
     errors = {}
-    for _ in range(len(pending)):
-        if remaining <= 0 or time.monotonic() >= deadline:
-            break
+    while pending and remaining > 0 and time.monotonic() < deadline:
         name = pending.pop(0)
         try:
             result = reconcile_project(
                 engine, {**projects[name], "name": name}, max_files=min(2, remaining),
-                deadline=deadline, empty=state["empty"].setdefault(name, {}),
+                deadline=deadline, work=state.setdefault("work", {}).setdefault(name, {}),
             )
         except Exception as exc:
             logger.exception("Code reconciliation failed for %s", name)
             errors[name] = str(exc)
-            pending.append(name)
             # A failed project may already have used its file allowance.
             remaining -= min(2, remaining)
             continue
@@ -211,8 +208,9 @@ def reconcile_code_queue(engine: KnowledgeForgeEngine) -> dict[str, Any]:
         if not result["done"]:
             pending.append(name)
         else:
-            state["empty"].pop(name, None)
+            state["work"].pop(name, None)
 
+    pending.extend(errors)
     state["pending"] = pending
     _write_json(path, state)
     if not pending:

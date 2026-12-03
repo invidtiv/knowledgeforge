@@ -26,7 +26,7 @@ def test_code_reconcile_preserves_existing_version_on_failures(tmp_path):
     collection = config.code_collection
 
     def run():
-        return reconcile_project(engine, project, max_files=2, deadline=monotonic() + 10, empty={})
+        return reconcile_project(engine, project, max_files=2, deadline=monotonic() + 10)
 
     def verify():
         assert engine.get_index_parity()[collection]["drift_fraction"] == 0

@@ -1540,7 +1540,7 @@ class KnowledgeForgeEngine:
             try:
                 result = reconcile_project(
                     self, project, max_files=sys.maxsize, deadline=float("inf"),
-                    empty={}, force=full_reindex,
+                    force=full_reindex,
                 )
             except Exception as exc:
                 return IngestResult(
