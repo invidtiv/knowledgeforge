@@ -933,3 +933,47 @@ The planner judged the restored card on query 68 grade 0 and accepted
 the one-slot change. The repaired reference is 0.812 returned
 top-five on-topic and 0.781 fixed-slot. Review-only judgments do not
 change the denominator of the 25 gold queries.
+
+## M4b revision 2 — aliases after vector repair
+
+The corpus was reset, cutoff-pruned, reconciled, normalized, and
+repaired before the baseline replay and alias migration. The repair
+used the previously validated provider embeddings on their exact
+source fingerprint. The 39-file snapshot verified after both ranked
+and no-answer replays.
+
+The approved 65-key map moved 494 registry rows, 5,019 vectors and
+5,777 keyword rows. A second dry run found zero remaining changes.
+The registry, keyword index and enabled vector collections went from
+216 to 154 distinct spellings as predicted. Disabled document vectors
+were excluded. Searches filtered by former `agent-bridge-II` and
+`tailagent` returned the same card ordering as `TailAgent`. Stored-vector
+anchors verified that all three original spellings remained searchable
+through the former variant. Both vector inventories found zero missing,
+and the ranked replay recorded no failed legs.
+
+| Measure | Repaired reference | M4b revision 2 |
+|---|---:|---:|
+| On-topic share returned / fixed top five | 0.812 / 0.781 | 0.812 / 0.781 |
+| Identifier recall@6 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6, recall@3, recall@6 | 0.960 / 0.867 / 0.967 | 0.960 / 0.867 / 0.967 |
+| Graded nDCG@6 (unrounded) | 0.885188 | 0.884628 |
+| Trimmed / returned slots (original 70) | 6 / 400 | 6 / 400 |
+| No-answer probes empty and low | 20/20 | 20/20 |
+| Cached search time p50/p90 (s, original 70) | 0.361 / 0.734 | 0.353 / 0.637 |
+
+Of the original 70, only fixture 16 changed. For the fill-map restart
+query, two cards previously filed under aliases entered at ranks 3
+and 6. The grade-1 card at rank 3 moved to rank 4. The new rank-3
+card, `memory_mem_183592ed09067dbf9bf81cb2`, identifies the process
+host and `parker` tmux session. The fractional nDCG decrease requires
+a planner judgment of that card. Two additional ungraded probes
+gained results after their aliases merged. No ranking adjustment or
+live migration was made.
+
+Commands are the M4b sequence above with a repaired corpus as its input,
+`m4b-rev2-inventory.py` for the inventory and
+`emb-cache-hotfix.json` for the 78-query replay. The audit directory
+contains `m4b-rev2-alias-counts.md`, `m4b-rev2-ranking-diff.json`,
+and dry-run, apply, post-apply and vector-inventory results.
