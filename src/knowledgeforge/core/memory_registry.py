@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -22,20 +23,17 @@ class MemoryRegistry:
     def __init__(self, db_path: str):
         self.db_path = os.path.expanduser(db_path)
         Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn: sqlite3.Connection | None = None
-        self._ensure_schema()
-
-    @property
-    def conn(self) -> sqlite3.Connection:
-        if self._conn is None:
+        # Status updates call get_card and upsert_card under the same lock.
+        self._lock = threading.RLock()
+        with self._lock:
             self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
             self._conn.row_factory = sqlite3.Row
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
-        return self._conn
+            self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        conn = self.conn
+        conn = self._conn
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS memory_cards (
@@ -72,87 +70,91 @@ class MemoryRegistry:
 
     def migrate_project_aliases(self, aliases: dict[str, str], *, dry_run: bool) -> int:
         """Update project and deduplication hash without changing stable card IDs."""
-        with self.conn:
-            rows = self.conn.execute("SELECT * FROM memory_cards").fetchall()
-            updates, hashes = [], {}
-            for row in rows:
-                card = self._row_to_card(row)
-                project = aliases.get(card.project.casefold(), card.project)
-                if project != card.project:
-                    card.project = project
-                    digest = card.content_hash()
-                    updates.append((project, digest, card.card_id))
-                else:
-                    digest = row["content_hash"]
-                if digest in hashes:
-                    raise ValueError(f"Alias migration would collide for cards {hashes[digest]} and {card.card_id}")
-                hashes[digest] = card.card_id
-            if not dry_run:
-                self.conn.executemany(
-                    "UPDATE memory_cards SET project=?, content_hash=? WHERE card_id=?", updates
-                )
-        return len(updates)
+        with self._lock:
+            with self._conn:
+                rows = self._conn.execute("SELECT * FROM memory_cards").fetchall()
+                updates, hashes = [], {}
+                for row in rows:
+                    card = self._row_to_card(row)
+                    project = aliases.get(card.project.casefold(), card.project)
+                    if project != card.project:
+                        card.project = project
+                        digest = card.content_hash()
+                        updates.append((project, digest, card.card_id))
+                    else:
+                        digest = row["content_hash"]
+                    if digest in hashes:
+                        raise ValueError(f"Alias migration would collide for cards {hashes[digest]} and {card.card_id}")
+                    hashes[digest] = card.card_id
+                if not dry_run:
+                    self._conn.executemany(
+                        "UPDATE memory_cards SET project=?, content_hash=? WHERE card_id=?", updates
+                    )
+            return len(updates)
 
     def upsert_card(self, card: MemoryCard) -> MemoryCard:
         """Insert or replace a card, deduping by stable content hash."""
-        content_hash = card.content_hash()
-        existing = self.get_by_content_hash(content_hash)
-        if existing and existing.card_id != card.card_id:
-            card.card_id = existing.card_id
-            card.created_at = existing.created_at
+        with self._lock:
+            content_hash = card.content_hash()
+            existing = self.get_by_content_hash(content_hash)
+            if existing and existing.card_id != card.card_id:
+                card.card_id = existing.card_id
+                card.created_at = existing.created_at
 
-        row = self._card_to_row(card, content_hash)
-        with self.conn:
-            self.conn.execute(
-                """
-                INSERT INTO memory_cards (
-                    card_id, type, project, title, body, why, status, confidence,
-                    source_type, source_conversation, source_date, source_path,
-                    source_lines, current_truth, needs_repo_confirmation,
-                    tags_json, supersedes_json, superseded_by_json, content_hash,
-                    created_at, updated_at
-                ) VALUES (
-                    :card_id, :type, :project, :title, :body, :why, :status,
-                    :confidence, :source_type, :source_conversation,
-                    :source_date, :source_path, :source_lines, :current_truth,
-                    :needs_repo_confirmation, :tags_json, :supersedes_json,
-                    :superseded_by_json, :content_hash, :created_at, :updated_at
+            row = self._card_to_row(card, content_hash)
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO memory_cards (
+                        card_id, type, project, title, body, why, status, confidence,
+                        source_type, source_conversation, source_date, source_path,
+                        source_lines, current_truth, needs_repo_confirmation,
+                        tags_json, supersedes_json, superseded_by_json, content_hash,
+                        created_at, updated_at
+                    ) VALUES (
+                        :card_id, :type, :project, :title, :body, :why, :status,
+                        :confidence, :source_type, :source_conversation,
+                        :source_date, :source_path, :source_lines, :current_truth,
+                        :needs_repo_confirmation, :tags_json, :supersedes_json,
+                        :superseded_by_json, :content_hash, :created_at, :updated_at
+                    )
+                    ON CONFLICT(card_id) DO UPDATE SET
+                        type = excluded.type,
+                        project = excluded.project,
+                        title = excluded.title,
+                        body = excluded.body,
+                        why = excluded.why,
+                        status = excluded.status,
+                        confidence = excluded.confidence,
+                        source_type = excluded.source_type,
+                        source_conversation = excluded.source_conversation,
+                        source_date = excluded.source_date,
+                        source_path = excluded.source_path,
+                        source_lines = excluded.source_lines,
+                        current_truth = excluded.current_truth,
+                        needs_repo_confirmation = excluded.needs_repo_confirmation,
+                        tags_json = excluded.tags_json,
+                        supersedes_json = excluded.supersedes_json,
+                        superseded_by_json = excluded.superseded_by_json,
+                        content_hash = excluded.content_hash,
+                        updated_at = excluded.updated_at
+                    """,
+                    row,
                 )
-                ON CONFLICT(card_id) DO UPDATE SET
-                    type = excluded.type,
-                    project = excluded.project,
-                    title = excluded.title,
-                    body = excluded.body,
-                    why = excluded.why,
-                    status = excluded.status,
-                    confidence = excluded.confidence,
-                    source_type = excluded.source_type,
-                    source_conversation = excluded.source_conversation,
-                    source_date = excluded.source_date,
-                    source_path = excluded.source_path,
-                    source_lines = excluded.source_lines,
-                    current_truth = excluded.current_truth,
-                    needs_repo_confirmation = excluded.needs_repo_confirmation,
-                    tags_json = excluded.tags_json,
-                    supersedes_json = excluded.supersedes_json,
-                    superseded_by_json = excluded.superseded_by_json,
-                    content_hash = excluded.content_hash,
-                    updated_at = excluded.updated_at
-                """,
-                row,
-            )
-        return card
+            return card
 
     def get_card(self, card_id: str) -> MemoryCard | None:
-        row = self.conn.execute(
-            "SELECT * FROM memory_cards WHERE card_id = ?", (card_id,)
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM memory_cards WHERE card_id = ?", (card_id,)
+            ).fetchone()
         return self._row_to_card(row) if row else None
 
     def get_by_content_hash(self, content_hash: str) -> MemoryCard | None:
-        row = self.conn.execute(
-            "SELECT * FROM memory_cards WHERE content_hash = ?", (content_hash,)
-        ).fetchone()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM memory_cards WHERE content_hash = ?", (content_hash,)
+            ).fetchone()
         return self._row_to_card(row) if row else None
 
     def list_cards(
@@ -184,7 +186,8 @@ class MemoryRegistry:
         sql += " ORDER BY source_date DESC, updated_at DESC LIMIT ?"
         params.append(max(1, int(limit)))
 
-        rows = self.conn.execute(sql, params).fetchall()
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_card(row) for row in rows]
 
     def update_status(
@@ -193,41 +196,44 @@ class MemoryRegistry:
         status: str,
         current_truth: bool | None = None,
     ) -> MemoryCard | None:
-        card = self.get_card(card_id)
-        if not card:
-            return None
-        card.status = status
-        if current_truth is not None:
-            card.current_truth = current_truth
-            if current_truth:
-                card.needs_repo_confirmation = False
-        return self.upsert_card(card)
+        with self._lock:
+            card = self.get_card(card_id)
+            if not card:
+                return None
+            card.status = status
+            if current_truth is not None:
+                card.current_truth = current_truth
+                if current_truth:
+                    card.needs_repo_confirmation = False
+            return self.upsert_card(card)
 
     def audit(self) -> dict[str, Any]:
         """Return count summaries for review dashboards and MCP tools."""
-        total = self.conn.execute("SELECT COUNT(*) AS count FROM memory_cards").fetchone()["count"]
-        current_truth = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM memory_cards WHERE current_truth = 1"
-        ).fetchone()["count"]
-        needs_repo = self.conn.execute(
-            "SELECT COUNT(*) AS count FROM memory_cards WHERE needs_repo_confirmation = 1"
-        ).fetchone()["count"]
+        with self._lock:
+            total = self._conn.execute("SELECT COUNT(*) AS count FROM memory_cards").fetchone()["count"]
+            current_truth = self._conn.execute(
+                "SELECT COUNT(*) AS count FROM memory_cards WHERE current_truth = 1"
+            ).fetchone()["count"]
+            needs_repo = self._conn.execute(
+                "SELECT COUNT(*) AS count FROM memory_cards WHERE needs_repo_confirmation = 1"
+            ).fetchone()["count"]
 
-        return {
-            "total_cards": int(total),
-            "current_truth_cards": int(current_truth),
-            "needs_repo_confirmation": int(needs_repo),
-            "by_status": self._counts_by("status"),
-            "by_type": self._counts_by("type"),
-            "by_project": self._counts_by("project"),
-        }
+            return {
+                "total_cards": int(total),
+                "current_truth_cards": int(current_truth),
+                "needs_repo_confirmation": int(needs_repo),
+                "by_status": self._counts_by("status"),
+                "by_type": self._counts_by("type"),
+                "by_project": self._counts_by("project"),
+            }
 
     def count(self) -> int:
-        row = self.conn.execute("SELECT COUNT(*) AS count FROM memory_cards").fetchone()
+        with self._lock:
+            row = self._conn.execute("SELECT COUNT(*) AS count FROM memory_cards").fetchone()
         return int(row["count"] if row else 0)
 
     def _counts_by(self, column: str) -> dict[str, int]:
-        rows = self.conn.execute(
+        rows = self._conn.execute(
             f"SELECT {column} AS key, COUNT(*) AS count FROM memory_cards GROUP BY {column}"
         ).fetchall()
         return {str(row["key"] or "-"): int(row["count"]) for row in rows}

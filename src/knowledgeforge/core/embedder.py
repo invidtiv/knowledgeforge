@@ -7,6 +7,7 @@ and can use OpenAI/OpenRouter embeddings without loading a local CPU model.
 
 import logging
 import os
+import threading
 
 import httpx
 
@@ -42,6 +43,7 @@ class Embedder:
         self.openrouter_api_key = openrouter_api_key or os.getenv("OPENROUTER_API_KEY", "")
         self.model_name = self._resolve_model_name(model_name)
         self.device = device
+        self._local_lock = threading.Lock()
         self._model = None  # Lazy loaded
         self._dimension = self._known_api_dimension()
 
@@ -164,8 +166,9 @@ class Embedder:
         if provider != "local":
             raise RuntimeError(f"Unsupported embedding provider: {self.provider}")
 
-        self._load_model()
-        embeddings = self._model.encode(texts, show_progress_bar=False)
+        with self._local_lock:
+            self._load_model()
+            embeddings = self._model.encode(texts, show_progress_bar=False)
         return embeddings.tolist()
 
     def _is_nomic(self) -> bool:
@@ -234,5 +237,6 @@ class Embedder:
         if self._dimension is not None:
             return self._dimension
 
-        self._load_model()
-        return self._model.get_sentence_embedding_dimension()
+        with self._local_lock:
+            self._load_model()
+            return self._model.get_sentence_embedding_dimension()

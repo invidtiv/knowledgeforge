@@ -29,6 +29,12 @@ class KnowledgeForgeAPIClient:
             response = self._client.request(
                 method, f"/api/v1/{path}", json=payload, params=params, headers=headers, **options
             )
+        except httpx.ReadTimeout as exc:
+            if path in {"ingest", "memory-cards/answer"}:
+                raise RuntimeError(
+                    f"KnowledgeForge API timed out waiting for {path}. The operation may still be running."
+                ) from exc
+            raise RuntimeError(f"KnowledgeForge API timed out waiting for {path}.") from exc
         except httpx.TransportError as exc:
             raise RuntimeError(f"KnowledgeForge API is not reachable at {self.base_url}.") from exc
         if response.status_code == 404 and path == "context":

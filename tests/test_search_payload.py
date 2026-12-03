@@ -251,3 +251,95 @@ def test_mcp_api_backend_routes_cover_all_tools(engine, monkeypatch, tmp_path):
             output = asyncio.run(mcp_server.mcp.call_tool(name, args))
             if expected:
                 assert expected in str(output), name
+
+
+def test_slow_write_leaves_search_and_health_responsive(engine, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import time
+
+    started = Event()
+    original = engine.store_discovery
+
+    def slow_write(**kwargs):
+        started.set()
+        time.sleep(5)
+        return original(**kwargs)
+
+    monkeypatch.setattr(engine, "store_discovery", slow_write)
+    with TestClient(rest_api.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        args = {"query": "needle", "collections": ["discoveries"]}
+        before = time.monotonic()
+        client.post("/api/v1/search", json=args).raise_for_status()
+        normal_search = time.monotonic() - before
+        pending = pool.submit(client.post, "/api/v1/discoveries", json={"content": "synthetic note"})
+        assert started.wait(2)
+
+        before = time.monotonic()
+        health = client.get("/api/v1/health")
+        assert time.monotonic() - before < 0.3
+        assert health.json()["status"] == "ok"
+
+        before = time.monotonic()
+        client.post("/api/v1/search", json=args).raise_for_status()
+        assert time.monotonic() - before < normal_search + 0.5
+        assert not pending.done()
+        pending.result().raise_for_status()
+
+
+def test_mixed_api_requests_keep_vector_keyword_parity(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    engine = KnowledgeForgeEngine(KnowledgeForgeConfig(data_dir=str(tmp_path), documents_enabled=False))
+    monkeypatch.setattr(rest_api, "_engine", engine)
+    def embedding(text):
+        # Distinct discovery vectors prevent semantic dedup from merging test records.
+        index = int(text.split()[-1]) + 1 if text.startswith("needle ") else 0
+        return [float(i == index) for i in range(25)]
+
+    monkeypatch.setattr(engine.embedder, "embed_query", embedding)
+    monkeypatch.setattr(engine, "_embed_for_ingest", lambda texts: [embedding("") for _ in texts])
+
+    with TestClient(rest_api.app) as client:
+        def exercise(i):
+            if i % 3 == 0:
+                response = client.post("/api/v1/search", json={
+                    "query": "needle", "collections": ["discoveries", "memory_cards"],
+                })
+            elif i % 3 == 1:
+                created = client.post("/api/v1/discoveries", json={"content": f"needle {i}"})
+                created.raise_for_status()
+                response = client.delete(f"/api/v1/discoveries/{created.json()['discovery_id']}")
+            else:
+                response = client.post("/api/v1/memory-cards", json={
+                    "type": "decision", "title": f"needle {i}", "body": "synthetic", "project": "test",
+                })
+            response.raise_for_status()
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(exercise, range(24)))
+
+        stats = client.get("/api/v1/stats").json()["collection_parity"]
+        assert stats["memory_cards"]["keyword_count"] == stats["memory_cards"]["vector_count"] == 8
+        assert stats["discoveries"]["keyword_count"] == stats["discoveries"]["vector_count"] == 0
+        assert all(not row["errors_json"] for row in engine.query_log.events())
+
+
+@pytest.mark.parametrize("operation", ["ingest_file", "answer_memory_cards"])
+def test_mcp_long_request_timeout_warns_that_work_may_continue(operation, monkeypatch):
+    import httpx
+
+    from knowledgeforge.interfaces.mcp_api_client import KnowledgeForgeAPIClient
+
+    def timed_out(request):
+        raise httpx.ReadTimeout("test timeout", request=request)
+
+    adapter = KnowledgeForgeAPIClient("http://127.0.0.1:8742")
+    adapter.close()
+    with httpx.Client(base_url=adapter.base_url, transport=httpx.MockTransport(timed_out)) as client:
+        monkeypatch.setattr(adapter, "_client", client)
+        with pytest.raises(RuntimeError, match="The operation may still be running"):
+            if operation == "ingest_file":
+                adapter.ingest_file("example.py")
+            else:
+                adapter.answer_memory_cards(question="test")

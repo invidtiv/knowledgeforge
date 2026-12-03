@@ -327,3 +327,20 @@ Verify there are no remaining file holders. With the API stopped, an isolated
 MCP session can explicitly use `KNOWLEDGEFORGE_MCP_BACKEND=engine` and the
 repository config. End that session before restoring service. The default
 backend reports an unreachable API without opening the local store.
+
+For scratch MCP HTTP tests on this host, launch the server with
+`python -c 'from knowledgeforge.interfaces.mcp_server import main; main()'`
+and set scratch ports explicitly. The live watchdog matches the standard
+`python -m knowledgeforge.interfaces.mcp_server` command line and reaps
+matching processes other than its service PID. The watchdog journal
+identified its kills of scratch PIDs 2776104 and 2788209 during the first
+M5a benchmarks.
+
+The explicit engine backend opens the vector store in the MCP process.
+Running it alongside the API restores multiple owners. Stop the API
+and quiesce other owners before using this escape hatch on the same store.
+
+When an ingest (300 s for a file or 600 s for a project) or memory-card
+answer (300 s) exceeds the MCP client's response timeout, the tool
+reports that the operation may still be running. A response timeout does
+not cancel the server's work.

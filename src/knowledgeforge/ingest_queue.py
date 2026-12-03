@@ -6,6 +6,7 @@ import json
 import logging
 import http.client
 import os
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -43,7 +44,7 @@ def _project_defaults(name: str, path: str) -> dict[str, Any]:
     }
 
 
-def load_state(config: KnowledgeForgeConfig) -> dict[str, Any]:
+def load_state(config: KnowledgeForgeConfig, *, persist: bool = True) -> dict[str, Any]:
     path = _state_path(config)
     raw_state: dict[str, Any] = {}
     if path.exists():
@@ -69,14 +70,22 @@ def load_state(config: KnowledgeForgeConfig) -> dict[str, Any]:
         "updated_at": raw_state.get("updated_at", time.time()),
         "projects": projects,
     }
-    if not path.exists() or raw_state.get("projects") != projects:
+    if persist and (not path.exists() or raw_state.get("projects") != projects):
         save_state(config, state)
     return state
 
 
 def save_state(config: KnowledgeForgeConfig, state: dict[str, Any]) -> None:
     state["updated_at"] = time.time()
-    _state_path(config).write_text(json.dumps(state, indent=2), encoding="utf-8")
+    path = _state_path(config)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp_path = Path(handle.name)
+        try:
+            json.dump(state, handle, indent=2)
+            handle.close()
+            temp_path.replace(path)
+        finally:
+            temp_path.unlink(missing_ok=True)
 
 
 def pick_next_project(state: dict[str, Any]) -> dict[str, Any] | None:

@@ -1,12 +1,13 @@
 """Local SQLite telemetry for KnowledgeForge searches and context reads."""
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
 from pathlib import Path
 import sqlite3
+import threading
 
 from knowledgeforge.auth.sanitizer import sanitize_text, sanitize_value
 
@@ -30,44 +31,46 @@ def timestamp(value=None):
 class QueryLog:
     def __init__(self, data_dir):
         self.path = Path(data_dir) / "query_log.sqlite3"
+        self._write_lock = threading.Lock()
 
     @contextmanager
     def _connect(self, write=False):
-        if write:
-            if not self.path.exists():
-                descriptor = os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600)
-                os.close(descriptor)
-            if not self.path.stat().st_mode & 0o200:
-                raise PermissionError("query log is read-only")
-            db = sqlite3.connect(self.path, timeout=1)
-        else:
-            db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
-        db.row_factory = sqlite3.Row
-        try:
+        with (self._write_lock if write else nullcontext()):
             if write:
-                db.execute("PRAGMA journal_mode=WAL")
-                db.executescript("""
-                    CREATE TABLE IF NOT EXISTS search_events (
-                        id INTEGER PRIMARY KEY, ts TEXT NOT NULL, surface TEXT NOT NULL,
-                        tool TEXT NOT NULL, query TEXT NOT NULL, args_json TEXT NOT NULL,
-                        project TEXT, collections TEXT NOT NULL, n_candidates INTEGER NOT NULL,
-                        n_returned INTEGER NOT NULL, latency_ms REAL NOT NULL, embed_ms REAL NOT NULL,
-                        errors_json TEXT NOT NULL, results_json TEXT NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS search_events_ts ON search_events(ts);
-                    CREATE TABLE IF NOT EXISTS context_fetches (
-                        ts TEXT NOT NULL, surface TEXT NOT NULL, ref TEXT NOT NULL,
-                        start_line INTEGER NOT NULL, line_count INTEGER NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS context_fetches_ts ON context_fetches(ts);
-                """)
-            elif not db.execute("SELECT 1 FROM sqlite_master WHERE name='search_events'").fetchone():
-                yield None
-                return
-            with db:
-                yield db
-        finally:
-            db.close()
+                if not self.path.exists():
+                    descriptor = os.open(self.path, os.O_CREAT | os.O_WRONLY, 0o600)
+                    os.close(descriptor)
+                if not self.path.stat().st_mode & 0o200:
+                    raise PermissionError("query log is read-only")
+                db = sqlite3.connect(self.path, timeout=1)
+            else:
+                db = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+            db.row_factory = sqlite3.Row
+            try:
+                if write:
+                    db.execute("PRAGMA journal_mode=WAL")
+                    db.executescript("""
+                        CREATE TABLE IF NOT EXISTS search_events (
+                            id INTEGER PRIMARY KEY, ts TEXT NOT NULL, surface TEXT NOT NULL,
+                            tool TEXT NOT NULL, query TEXT NOT NULL, args_json TEXT NOT NULL,
+                            project TEXT, collections TEXT NOT NULL, n_candidates INTEGER NOT NULL,
+                            n_returned INTEGER NOT NULL, latency_ms REAL NOT NULL, embed_ms REAL NOT NULL,
+                            errors_json TEXT NOT NULL, results_json TEXT NOT NULL
+                        );
+                        CREATE INDEX IF NOT EXISTS search_events_ts ON search_events(ts);
+                        CREATE TABLE IF NOT EXISTS context_fetches (
+                            ts TEXT NOT NULL, surface TEXT NOT NULL, ref TEXT NOT NULL,
+                            start_line INTEGER NOT NULL, line_count INTEGER NOT NULL
+                        );
+                        CREATE INDEX IF NOT EXISTS context_fetches_ts ON context_fetches(ts);
+                    """)
+                elif not db.execute("SELECT 1 FROM sqlite_master WHERE name='search_events'").fetchone():
+                    yield None
+                    return
+                with db:
+                    yield db
+            finally:
+                db.close()
 
     def append(self, event):
         columns = ", ".join(SEARCH_COLUMNS)

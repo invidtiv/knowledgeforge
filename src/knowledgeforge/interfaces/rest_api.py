@@ -1,4 +1,5 @@
 """FastAPI REST server for KnowledgeForge."""
+import asyncio
 import time
 import logging
 from ipaddress import ip_address
@@ -6,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -228,7 +229,8 @@ class OB1ImportRequest(BaseModel):
 async def lifespan(app: FastAPI):
     """Initialize engine on startup, cleanup on shutdown."""
     logger.info("KnowledgeForge REST API starting...")
-    get_engine()  # Initialize engine
+    app.state.write_lock = asyncio.Lock()
+    await run_in_threadpool(get_engine)
     yield
     logger.info("KnowledgeForge REST API shutting down...")
 
@@ -249,6 +251,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+async def _serialize_write(request: Request):
+    # Wait before entering the worker pool so queued writes cannot use every worker.
+    async with request.app.state.write_lock:
+        yield
 
 
 def _direct_loopback(request: Request) -> bool:
@@ -277,7 +285,7 @@ def query_events(request: Request, since: datetime | None = None,
 
 
 @app.post("/api/v1/search", response_model=SearchResponse)
-async def search(request: SearchRequest, http_request: Request):
+def search(request: SearchRequest, http_request: Request):
     """
     Search the knowledge base across documents, code, and discoveries.
 
@@ -320,7 +328,7 @@ def _snippet_search_args(request: SearchRequest) -> dict:
 
 
 @app.post("/api/v1/search_knowledge", response_model=list[SearchSnippet])
-async def search_knowledge(request: SearchRequest, http_request: Request):
+def search_knowledge(request: SearchRequest, http_request: Request):
     """Lean hybrid search endpoint for Search-then-Get workflows."""
     return get_engine().search_snippets(
         **_snippet_search_args(request), surface=_telemetry_surface(http_request)
@@ -328,7 +336,7 @@ async def search_knowledge(request: SearchRequest, http_request: Request):
 
 
 @app.post("/api/v1/search_knowledge/envelope", include_in_schema=False)
-async def search_knowledge_envelope(request: SearchRequest, http_request: Request):
+def search_knowledge_envelope(request: SearchRequest, http_request: Request):
     if not _direct_loopback(http_request):
         raise HTTPException(status_code=404, detail="Not found")
     return get_engine().search_knowledge(
@@ -337,14 +345,14 @@ async def search_knowledge_envelope(request: SearchRequest, http_request: Reques
 
 
 @app.get("/api/v1/projects/context", include_in_schema=False)
-async def project_context(project: str, http_request: Request):
+def project_context(project: str, http_request: Request):
     if not _direct_loopback(http_request):
         raise HTTPException(status_code=404, detail="Not found")
     return get_engine().get_project_context(project, surface=_telemetry_surface(http_request))
 
 
 @app.post("/api/v1/context")
-async def get_knowledge_context(request: KnowledgeContextRequest, http_request: Request):
+def get_knowledge_context(request: KnowledgeContextRequest, http_request: Request):
     """Read exact line windows from local files after search hits."""
     engine = get_engine()
     try:
@@ -355,8 +363,8 @@ async def get_knowledge_context(request: KnowledgeContextRequest, http_request: 
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-@app.post("/api/v1/discoveries", response_model=Discovery)
-async def create_discovery(request: DiscoveryRequest):
+@app.post("/api/v1/discoveries", response_model=Discovery, dependencies=[Depends(_serialize_write)])
+def create_discovery(request: DiscoveryRequest):
     """
     Store a new discovery with automatic deduplication.
 
@@ -386,8 +394,8 @@ async def create_discovery(request: DiscoveryRequest):
     )
 
 
-@app.post("/api/v1/semantic-records", response_model=SemanticRecord)
-async def create_semantic_record(request: SemanticRecordRequest):
+@app.post("/api/v1/semantic-records", response_model=SemanticRecord, dependencies=[Depends(_serialize_write)])
+def create_semantic_record(request: SemanticRecordRequest):
     """Create a curated semantic record (fact, runbook, or project overview)."""
     engine = get_engine()
     record = SemanticRecord(
@@ -408,7 +416,7 @@ async def create_semantic_record(request: SemanticRecordRequest):
 
 
 @app.post("/api/v1/semantic-records/search", response_model=SearchResponse)
-async def search_semantic_records(request: SearchRequest, http_request: Request):
+def search_semantic_records(request: SearchRequest, http_request: Request):
     """Search semantic collections only."""
     engine = get_engine()
     record_type = None
@@ -426,36 +434,36 @@ async def search_semantic_records(request: SearchRequest, http_request: Request)
     )
 
 
-@app.post("/api/v1/discoveries/{discovery_id}/promote-semantic", response_model=SemanticRecord)
-async def promote_discovery_to_semantic(discovery_id: str, request: DiscoveryPromotionRequest):
+@app.post("/api/v1/discoveries/{discovery_id}/promote-semantic", response_model=SemanticRecord, dependencies=[Depends(_serialize_write)])
+def promote_discovery_to_semantic(discovery_id: str, request: DiscoveryPromotionRequest):
     """Promote a confirmed discovery into a semantic record."""
     engine = get_engine()
     return engine.promote_discovery_to_semantic(discovery_id, request.record_type, request.title)
 
 
 @app.post("/api/v1/semantic-records/suggest-promotions")
-async def suggest_promotions(request: SemanticBootstrapRequest):
+def suggest_promotions(request: SemanticBootstrapRequest):
     """Suggest confirmed discoveries that should likely be promoted next."""
     engine = get_engine()
     return engine.suggest_promotions(project=request.project, limit=request.limit)
 
 
-@app.post("/api/v1/semantic-records/generate-overview", response_model=SemanticRecord)
-async def generate_project_overview(request: SemanticBootstrapRequest, http_request: Request):
+@app.post("/api/v1/semantic-records/generate-overview", response_model=SemanticRecord, dependencies=[Depends(_serialize_write)])
+def generate_project_overview(request: SemanticBootstrapRequest, http_request: Request):
     """Generate and store a first-pass project overview."""
     engine = get_engine()
     return engine.generate_project_overview(request.project, surface=_telemetry_surface(http_request))
 
 
-@app.post("/api/v1/semantic-records/bootstrap-project")
-async def bootstrap_project_semantic_coverage(request: SemanticBootstrapRequest, http_request: Request):
+@app.post("/api/v1/semantic-records/bootstrap-project", dependencies=[Depends(_serialize_write)])
+def bootstrap_project_semantic_coverage(request: SemanticBootstrapRequest, http_request: Request):
     """Bootstrap semantic coverage for a project."""
     engine = get_engine()
     return engine.bootstrap_project_semantic_coverage(request.project, surface=_telemetry_surface(http_request))
 
 
 @app.get("/api/v1/semantic-records")
-async def list_semantic_records(
+def list_semantic_records(
     record_type: Optional[str] = Query(None, description="fact | runbook | project_overview"),
     project: Optional[str] = Query(None, description="Filter by project"),
     status: str = Query("active", description="active | archived | superseded | expired"),
@@ -466,8 +474,8 @@ async def list_semantic_records(
     return engine.list_semantic_records(record_type=record_type, project=project, status=status, limit=limit)
 
 
-@app.patch("/api/v1/semantic-records/{record_type}/{record_id}")
-async def update_semantic_record_status(record_type: str, record_id: str, request: SemanticStatusUpdateRequest):
+@app.patch("/api/v1/semantic-records/{record_type}/{record_id}", dependencies=[Depends(_serialize_write)])
+def update_semantic_record_status(record_type: str, record_id: str, request: SemanticStatusUpdateRequest):
     """Archive or supersede a semantic record."""
     engine = get_engine()
     updated = engine.update_semantic_record_status(record_id, record_type, request.status, request.superseded_by)
@@ -476,8 +484,8 @@ async def update_semantic_record_status(record_type: str, record_id: str, reques
     return {"updated": True, "record_id": record_id, "record_type": record_type, "status": request.status}
 
 
-@app.post("/api/v1/semantic-records/{record_type}/{record_id}/mark-reviewed")
-async def mark_semantic_reviewed(record_type: str, record_id: str):
+@app.post("/api/v1/semantic-records/{record_type}/{record_id}/mark-reviewed", dependencies=[Depends(_serialize_write)])
+def mark_semantic_reviewed(record_type: str, record_id: str):
     """Touch reviewed_at timestamp on a semantic record without changing status."""
     engine = get_engine()
     updated = engine.mark_semantic_reviewed(record_id, record_type)
@@ -486,8 +494,8 @@ async def mark_semantic_reviewed(record_type: str, record_id: str):
     return {"marked_reviewed": True, "record_id": record_id, "record_type": record_type}
 
 
-@app.post("/api/v1/semantic-records/{record_type}/{record_id}/replace")
-async def replace_semantic_record(record_type: str, record_id: str, request: SemanticReplaceRequest):
+@app.post("/api/v1/semantic-records/{record_type}/{record_id}/replace", dependencies=[Depends(_serialize_write)])
+def replace_semantic_record(record_type: str, record_id: str, request: SemanticReplaceRequest):
     """Create a new record and supersede the old one in a single step."""
     engine = get_engine()
     new_record, old_ok = engine.replace_semantic_record(
@@ -507,7 +515,7 @@ async def replace_semantic_record(record_type: str, record_id: str, request: Sem
 
 
 @app.get("/api/v1/semantic-records/stale")
-async def get_stale_records(
+def get_stale_records(
     stale_days: int = Query(30, description="Days since last review to consider stale"),
     project: Optional[str] = Query(None, description="Filter by project"),
 ):
@@ -527,8 +535,8 @@ async def get_stale_records(
     ]
 
 
-@app.post("/api/v1/memory-cards", response_model=MemoryCard)
-async def create_memory_card(request: MemoryCardRequest):
+@app.post("/api/v1/memory-cards", response_model=MemoryCard, dependencies=[Depends(_serialize_write)])
+def create_memory_card(request: MemoryCardRequest):
     """Create a structured extracted memory card."""
     engine = get_engine()
     card = MemoryCard(**request.model_dump())
@@ -536,7 +544,7 @@ async def create_memory_card(request: MemoryCardRequest):
 
 
 @app.get("/api/v1/memory-cards", response_model=list[MemoryCard])
-async def list_memory_cards(
+def list_memory_cards(
     project: Optional[str] = Query(None, description="Filter by project"),
     memory_type: Optional[str] = Query(None, alias="type", description="Filter by memory type"),
     status: Optional[str] = Query(None, description="Filter by lifecycle status"),
@@ -555,7 +563,7 @@ async def list_memory_cards(
 
 
 @app.post("/api/v1/memory-cards/search", response_model=SearchResponse)
-async def search_memory_cards(request: SearchRequest, http_request: Request):
+def search_memory_cards(request: SearchRequest, http_request: Request):
     """Search extracted memory cards only."""
     engine = get_engine()
     memory_type = None
@@ -572,7 +580,7 @@ async def search_memory_cards(request: SearchRequest, http_request: Request):
 
 
 @app.post("/api/v1/memory-cards/answer", response_model=MemoryCardAnswer)
-async def answer_memory_cards(request: MemoryCardAnswerRequest):
+def answer_memory_cards(request: MemoryCardAnswerRequest):
     """Review matching memory cards and synthesize findings with limited returned cards."""
     engine = get_engine()
     return engine.answer_memory_cards(
@@ -587,8 +595,8 @@ async def answer_memory_cards(request: MemoryCardAnswerRequest):
     )
 
 
-@app.patch("/api/v1/memory-cards/{card_id}", response_model=MemoryCard)
-async def update_memory_card_status(card_id: str, request: MemoryCardStatusUpdateRequest):
+@app.patch("/api/v1/memory-cards/{card_id}", response_model=MemoryCard, dependencies=[Depends(_serialize_write)])
+def update_memory_card_status(card_id: str, request: MemoryCardStatusUpdateRequest):
     """Promote, verify, archive, or otherwise update a memory card status."""
     engine = get_engine()
     card = engine.update_memory_card_status(
@@ -602,14 +610,14 @@ async def update_memory_card_status(card_id: str, request: MemoryCardStatusUpdat
 
 
 @app.get("/api/v1/memory-cards/audit")
-async def memory_card_audit():
+def memory_card_audit():
     """Return structured memory counts by status/type/project."""
     engine = get_engine()
     return engine.get_memory_audit()
 
 
 @app.get("/api/v1/discoveries")
-async def list_discoveries(
+def list_discoveries(
     project: Optional[str] = Query(None, description="Filter by project name"),
     unconfirmed_only: bool = Query(False, description="Only return unconfirmed discoveries"),
     category: Optional[str] = Query(None, description="Filter by category")
@@ -631,8 +639,8 @@ async def list_discoveries(
     return discoveries
 
 
-@app.patch("/api/v1/discoveries/{discovery_id}/confirm", response_model=Discovery)
-async def confirm_discovery(discovery_id: str):
+@app.patch("/api/v1/discoveries/{discovery_id}/confirm", response_model=Discovery, dependencies=[Depends(_serialize_write)])
+def confirm_discovery(discovery_id: str):
     """
     Confirm a discovery and optionally promote it to Obsidian vault.
 
@@ -646,8 +654,8 @@ async def confirm_discovery(discovery_id: str):
     return result
 
 
-@app.delete("/api/v1/discoveries/{discovery_id}")
-async def delete_discovery(discovery_id: str):
+@app.delete("/api/v1/discoveries/{discovery_id}", dependencies=[Depends(_serialize_write)])
+def delete_discovery(discovery_id: str):
     """
     Reject and delete a discovery.
 
@@ -661,8 +669,8 @@ async def delete_discovery(discovery_id: str):
     return {"deleted": True}
 
 
-@app.post("/api/v1/ingest", response_model=IngestResult)
-async def ingest(request: IngestRequest):
+@app.post("/api/v1/ingest", response_model=IngestResult, dependencies=[Depends(_serialize_write)])
+def ingest(request: IngestRequest):
     """
     Trigger ingestion of a file or directory.
 
@@ -692,28 +700,28 @@ async def ingest(request: IngestRequest):
 
 
 @app.get("/api/v1/projects")
-async def list_projects():
+def list_projects():
     """List all indexed/configured projects with statistics."""
     engine = get_engine()
     return engine.list_projects()
 
 
 @app.get("/api/v1/projects/audit")
-async def project_audit():
+def project_audit():
     """Return ingest/health audit data for configured projects."""
     engine = get_engine()
     return engine.get_project_audit()
 
 
 @app.get("/api/v1/semantic-records/audit")
-async def semantic_audit():
+def semantic_audit():
     """Return lifecycle/linkback audit data for semantic memory."""
     engine = get_engine()
     return engine.get_semantic_audit()
 
 
 @app.get("/api/v1/queue/status")
-async def queue_status():
+def queue_status():
     """Return ingestion queue status summary and per-project details."""
     import time as _time
     from knowledgeforge.ingest_queue import load_state, _state_path
@@ -724,7 +732,7 @@ async def queue_status():
     if not state_path.exists():
         return {"status": "no_queue", "message": "No queue state file found."}
 
-    state = load_state(config)
+    state = load_state(config, persist=False)
     projects = state.get("projects", [])
     counts = {"pending": 0, "running": 0, "retry": 0, "done": 0}
     for p in projects:
@@ -754,16 +762,16 @@ async def queue_status():
     }
 
 
-@app.post("/api/v1/queue/run-once")
-async def queue_run_once():
+@app.post("/api/v1/queue/run-once", dependencies=[Depends(_serialize_write)])
+def queue_run_once():
     engine = get_engine()
     from knowledgeforge.ingest_queue import run_once
 
-    return await run_in_threadpool(run_once, config=engine.config, engine=engine)
+    return run_once(config=engine.config, engine=engine)
 
 
 @app.get("/api/v1/stats")
-async def get_stats():
+def get_stats():
     """
     Get system-wide statistics.
 
@@ -781,7 +789,7 @@ async def get_stats():
 
 @app.get("/health")
 @app.get("/api/v1/health")
-async def health():
+def health():
     """Report process health and index drift without loading vector segments."""
     uptime = time.time() - _start_time
     try:
@@ -796,8 +804,8 @@ async def health():
     }
 
 
-@app.delete("/api/v1/documents")
-async def delete_documents(
+@app.delete("/api/v1/documents", dependencies=[Depends(_serialize_write)])
+def delete_documents(
     source_file: str = Query(..., description="Source filename to delete")
 ):
     """
@@ -831,7 +839,7 @@ async def delete_documents(
 
 
 @app.post("/api/v1/conversations/search", response_model=SearchResponse)
-async def search_conversations(request: ConversationSearchRequest, http_request: Request):
+def search_conversations(request: ConversationSearchRequest, http_request: Request):
     """
     Search past conversations semantically.
 
@@ -857,8 +865,8 @@ async def search_conversations(request: ConversationSearchRequest, http_request:
     )
 
 
-@app.post("/api/v1/conversations/sync", response_model=IngestResult)
-async def sync_conversations():
+@app.post("/api/v1/conversations/sync", response_model=IngestResult, dependencies=[Depends(_serialize_write)])
+def sync_conversations():
     """
     Trigger manual sync and indexing of conversation files.
 
@@ -870,7 +878,7 @@ async def sync_conversations():
 
 
 @app.get("/api/v1/conversations/stats")
-async def conversation_stats():
+def conversation_stats():
     """
     Get conversation-specific statistics.
 
@@ -884,7 +892,7 @@ async def conversation_stats():
 
 
 @app.get("/api/v1/conversations/sessions", response_model=ConversationSessionListResponse)
-async def list_conversation_sessions(
+def list_conversation_sessions(
     project: Optional[str] = Query(None, description="Exact conversation project filter"),
     source_agent: Optional[str] = Query(None, description="Agent filter: claude/codex/gemini"),
     after: Optional[str] = Query(None, description="Only include sessions after YYYY-MM-DD"),
@@ -903,7 +911,7 @@ async def list_conversation_sessions(
 
 
 @app.get("/api/v1/conversations/{session_id}")
-async def get_conversation(
+def get_conversation(
     session_id: str,
     start_line: Optional[int] = Query(None, description="Starting line (1-indexed)"),
     end_line: Optional[int] = Query(None, description="Ending line (1-indexed)"),
@@ -921,20 +929,20 @@ async def get_conversation(
 
 # --- OB1 Bridge Endpoints ---
 
-@app.post("/api/v1/bridge/ob1/import")
-async def import_ob1_thoughts(req: OB1ImportRequest):
+@app.post("/api/v1/bridge/ob1/import", dependencies=[Depends(_serialize_write)])
+def import_ob1_thoughts(req: OB1ImportRequest):
     """Import OB1 thoughts into KnowledgeForge as indexed documents."""
     return get_engine().import_ob1_thoughts(**req.model_dump())
 
 
 @app.post("/api/v1/bridge/ob1/export")
-async def export_to_ob1(req: OB1ExportRequest):
+def export_to_ob1(req: OB1ExportRequest):
     """Export confirmed KF discoveries to OB1 as thoughts."""
     return get_engine().export_discoveries_to_ob1(**req.model_dump())
 
 
 @app.get("/api/v1/bridge/ob1/status")
-async def ob1_bridge_status(
+def ob1_bridge_status(
     supabase_url: str = Query(...),
     supabase_key: str = Query(...),
 ):
