@@ -353,3 +353,17 @@ Acceptance criteria
 - Phases 0 to 5 accepted, with eval numbers recorded per phase in `docs/search-eval-results.md`.
 - Seven consecutive days of query log with no vector errors and health `ok`.
 - A summary of outcomes stored in KnowledgeForge.
+
+### Post-rebuild milestones
+
+- **M5h** adds C# and Kotlin after the live rebuild and its first daily
+  reconciliation. Present exact upstream grammar package pins before
+  installation. Add method extraction and test-project exclusions, then
+  estimate the source volume and embedding cost before embedding. Verify
+  planner-selected symbols, the full replay, negatives, size and health.
+- **M5i** adds Telegram health alerts after the live rebuild. Verify the
+  configured bot is `@invidtivmcpauth` through the gateway's loader. The
+  approval-chat destination awaits owner confirmation. Keep warming
+  silent, require two failed checks for unavailable, and repeat persistent
+  alerts at most every six hours. Stub scratch sends and send one live
+  enablement message at installation.

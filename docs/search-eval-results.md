@@ -1647,3 +1647,31 @@ passed. Scratch started listening in 2.74 s, reached `ok` in
 afterward. Health under 12 searches took 60 ms median and 232 ms
 maximum. The suite passed 146 tests with four existing warnings.
 The live rebuild is held for review of the unjudged results.
+
+### M5b/5d rev 3
+
+The 15 planner judgments add two grade-2 results, twelve grade-1
+results and one grade-0 result. Both orderings replayed all 78 queries
+on the same corpus and verified the 39-file snapshot. A retains fused
+order after the existing code cap. B moves selected code after the
+selected notes, preserving order within each group. All 70 real
+queries kept identical result membership.
+
+| Metric | A, fused | B, notes first |
+|---|---:|---:|
+| Gold MRR@6 | 0.940 | 0.960 |
+| Gold recall@3 | 0.800 | 0.833 |
+| Gold recall@6 | 0.933 | 0.933 |
+| Gold nDCG@6 | 0.858129 | 0.866581 |
+| Note-only gold recall@3 | 0.793 | 0.860 |
+
+The pre-rebuild note-only recall@3 was 0.867. Both orderings
+retained all six default probes. A/B ranks were placer 1/2,
+allocator 2/5, remote-play newWebRTCAPI 1/2, TailAgent 1/1,
+bsgazette load_frozen_input 1/1 and remote-play applyFlags 1/1.
+
+Three of 70 queries had a grade-2 or symbol-matching code result
+move below rank three. The grade-2 code in fixtures 13 and 19
+moved from rank 2 to 5. The exact `_job_store_off_loop` method
+in fixture 29 moved from rank 1 to 5. Other qualifying results
+within those same queries matched the class name only.

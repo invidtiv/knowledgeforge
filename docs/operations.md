@@ -261,7 +261,10 @@ the full query’s IDF mass to qualify for ranking. The rarity limit is 1% of in
 documents with an eight-document minimum for small indexes. Common and unseen query
 terms count toward the denominator. Identifiers split by the FTS tokenizer
 use exact phrase document frequency. This uses a connection-local FTS
-vocabulary and does not require an index migration.
+vocabulary and does not require an index migration. The rarity threshold moves with
+the number of indexed rows. Re-run the no-answer set after a large index
+change and recalibrate with `scripts/search_eval/floor_eval.py --calibrate`
+if the no-answer gate fails.
 
 
 ### Project aliases

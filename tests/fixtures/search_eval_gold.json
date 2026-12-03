@@ -220,6 +220,16 @@
         ],
         "reason": "Explains how the placer acts on the launcher reply before gathering evidence.",
         "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "ce0b28361fbcd87132d40c63dd262c25ed3c6be1528c8783eca1deaab7bd7498"
+        ],
+        "grade": 1,
+        "reason": "Implements the launcher_state read from the BSLauncher ping with its cause; the code behind the question, not the description of the recorded fields.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -339,6 +349,26 @@
         "pools": [
           "M3 top three"
         ]
+      },
+      {
+        "key": [
+          "codebase",
+          "2079d429722941e9ae9b27a1f9c9289e1e35ca1b2c47e0d5a1eb40762c83f03e"
+        ],
+        "grade": 2,
+        "reason": "Docstring explains why the placer waits in FILLMAP for the coordinator's next assignment and what dropping to IDLE used to cause; answers the 'continues FillMap waiting for coordinator assignment' question.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
+      },
+      {
+        "key": [
+          "codebase",
+          "618710d516cd82000ea35237916a8abdf7194e30558f11928b4dceb09db5e9a7"
+        ],
+        "grade": 1,
+        "reason": "Mid-method fragment of the same hold-and-wait path; on the subject, partial.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -493,6 +523,16 @@
         "pools": [
           "M3 top three"
         ]
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_80078d713d95f371d77b993a"
+        ],
+        "grade": 1,
+        "reason": "Dispatch hold reason result_pending and the held rule; same dispatch and claim subject, not the push-batch or slow-pickup cause.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -557,6 +597,16 @@
         "pools": [
           "M3 top three"
         ]
+      },
+      {
+        "key": [
+          "codebase",
+          "0620c8eec6f97d0adfe0f5e86dea13472651f9dbf25d658c7919f3dd28b309c8"
+        ],
+        "grade": 2,
+        "reason": "Comment explains exactly how GARAGEEDITOR and CHAMPIONSHIP are confused (identical REDARROW reference, the veto scores measured on real frames); answers the misdetection question.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -729,6 +779,16 @@
         "pools": [
           "M3 top three"
         ]
+      },
+      {
+        "key": [
+          "codebase",
+          "00d35a02fc322e34557e02e07a39c04c83e39e832da6181c72dba1eda1c6c7ec"
+        ],
+        "grade": 1,
+        "reason": "The hand-back method with the late-reconnect exclusion; the implementing code for the question, brief.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -797,6 +857,26 @@
         ],
         "reason": "Gives deployment prerequisites and a real-fill test for plan mode.",
         "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "e1cf6c963b4929803659e29b02b2852ca123156f44752e11f3255412115dcf2d"
+        ],
+        "grade": 1,
+        "reason": "Module summary of fillmap_bx.py listing its symbols; points at the right module, little content.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
+      },
+      {
+        "key": [
+          "codebase",
+          "5c6935bd9b612b72e3607e66db932c27858ae1c79dbfdf7c2abe56d066fedab7"
+        ],
+        "grade": 1,
+        "reason": "Coordinator helper that identifies a plan-mode BX job; on the subject, small.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -862,6 +942,26 @@
         ],
         "reason": "Reviews floors and dispatch allocations against observed workloads.",
         "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "2b07defc8e5f1e34d1631f36fea74c80b669a7f85730eade1eb8e69bbe8cc8dc"
+        ],
+        "grade": 1,
+        "reason": "Module summary of fillmap_allocator.py listing compute_allocation; pointer only.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
+      },
+      {
+        "key": [
+          "codebase",
+          "f1a4e6def4edee49af2d6bb01c8a3377f6ca8e747d0e690baf3d6beb47b29726"
+        ],
+        "grade": 1,
+        "reason": "Migration that persists the allocator's per-job device_limit; related to device_limit, not to the allocation order.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -913,6 +1013,16 @@
         "pools": [
           "M3 top three"
         ]
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_d891b3a4-227d-48f2-84cd-52efe837bed6"
+        ],
+        "grade": 1,
+        "reason": "Scheduler fixes to compute_allocation for unified jobs and in-flight holders; same subsystem and close to the question, not the double-allocation race itself.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -1085,6 +1195,16 @@
         "pools": [
           "M3 top three"
         ]
+      },
+      {
+        "key": [
+          "codebase",
+          "fb7a9681d191e36278fa42cafae12b6c5b096b213dcc476d2eefea1e0e04dc51"
+        ],
+        "grade": 1,
+        "reason": "Pushes local calibrations to Supabase; adjacent to device-type sync, a different sync path.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -1159,6 +1279,16 @@
         ],
         "reason": "Reports the subsequent live diagnostic rollout and the failure modes it distinguished.",
         "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "9c50390eeb92befdb7339c04c290e1cdab3122ce523933a6444789202d761ff6"
+        ],
+        "grade": 1,
+        "reason": "The work-budget wrapper that raises the deadline error; the mechanism behind the message, not the contention diagnosis.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -1264,6 +1394,16 @@
         ],
         "reason": "Explains an existing ANR detector path that lacked a handling action.",
         "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "b32ae29d66ee08a353969a865b5ab3df98ec7aba6125594560b33fe4b6e0435c"
+        ],
+        "grade": 1,
+        "reason": "wait_for_boot_and_stabilize: boot settle and SystemUI restart; the implementing code for the question.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
@@ -1650,6 +1790,16 @@
         ],
         "reason": "Identifies a live TailAgent bind mount relevant to distinguishing reclaim candidates from retained evidence.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_3b479bfb-cdcf-40de-94c7-8e2ae3887510"
+        ],
+        "grade": 0,
+        "reason": "Same project, different subject: .NET runtime publication facts, not disk reclaim or the cleanup manifest.",
+        "judged_by": "planner",
+        "judged_at": "M5b/5d rev 2"
       }
     ]
   },
