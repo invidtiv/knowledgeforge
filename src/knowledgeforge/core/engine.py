@@ -11,6 +11,7 @@ import logging
 import os
 import re
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -18,10 +19,12 @@ from typing import Any, Callable, Optional
 
 import httpx
 
+from knowledgeforge.auth.sanitizer import sanitize_text
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.embedder import Embedder
 from knowledgeforge.core.keyword_index import KeywordIndex
 from knowledgeforge.core.memory_registry import MemoryRegistry
+from knowledgeforge.core.query_log import QueryLog, timestamp
 from knowledgeforge.core.store import VectorStore
 from knowledgeforge.core.models import (
     Chunk, Discovery, SearchResult, SearchResponse, IngestResult, ProjectInfo,
@@ -78,6 +81,7 @@ class KnowledgeForgeEngine:
         self.store = VectorStore(config.chroma_persist_dir)
         self.keyword_index = KeywordIndex(config.keyword_index_path)
         self.memory_registry = MemoryRegistry(config.memory_registry_path)
+        self.query_log = QueryLog(config.data_dir) if config.query_log_enabled else None
 
         # Initialize parsers only if paths are configured
         self.obsidian_parser = None
@@ -417,6 +421,54 @@ class KnowledgeForgeEngine:
 
     # === SEARCH ===
 
+    @contextmanager
+    def _record_search(self, query, project, surface, tool, args):
+        event = {
+            "surface": surface, "tool": tool, "query": query, "project": project,
+            "args_json": args, "collections": [], "n_candidates": 0, "n_returned": 0,
+            "embed_ms": 0.0, "errors_json": [], "results_json": [],
+        }
+        started = time.perf_counter()
+        try:
+            yield event
+        except Exception as exc:
+            if not any(error["leg"] == "embedding" for error in event["errors_json"]):
+                event["errors_json"].append({"leg": "request", "type": type(exc).__name__})
+            raise
+        finally:
+            event["latency_ms"] = (time.perf_counter() - started) * 1000
+            event["ts"] = timestamp()
+            self._write_query_log("append", event)
+
+    def _write_query_log(self, method, *args):
+        query_log = getattr(self, "query_log", None)
+        if query_log is not None:
+            try:
+                getattr(query_log, method)(*args)
+            except Exception as exc:
+                logger.warning("Query log %s failed: %s", method, exc)
+
+    def _search_embedding(self, query, event):
+        started = time.perf_counter()
+        try:
+            return self.embedder.embed_query(query)
+        except Exception as exc:
+            event["errors_json"].append({"leg": "embedding", "type": type(exc).__name__})
+            raise
+        finally:
+            event["embed_ms"] = (time.perf_counter() - started) * 1000
+
+    @staticmethod
+    def _logged_result(rank, result, detail):
+        metadata = result.metadata or {}
+        ref = metadata.get("file_path") or metadata.get("source_file")
+        return {
+            "rank": rank, "collection": result.collection, "chunk_id": detail["chunk_id"],
+            "project": metadata.get("project") or metadata.get("project_name") or metadata.get("frontmatter_project"),
+            "title": metadata.get("title"), "ref": ref, "score": result.score,
+            "cosine": detail.get("cosine"), "bm25": detail.get("bm25"), "kw_rank": detail.get("kw_rank"),
+        }
+
     def search(
         self,
         query: str,
@@ -430,201 +482,230 @@ class KnowledgeForgeEngine:
         confirmed_only: bool = False,
         n_results: int = None,
         min_score: float = None,
+        *,
+        surface: str = "cli",
+        tool: str = "search",
     ) -> SearchResponse:
         """Hybrid search (vector + BM25) with weighted fusion."""
-        start_time = time.time()
+        args = {
+            "max_results": max_results, "min_score_threshold": min_score_threshold,
+            "collections": collections, "tags": tags, "language": language,
+            "category": category, "confirmed_only": confirmed_only, "n_results": n_results,
+            "min_score": min_score, "project": project,
+        }
+        with self._record_search(query, project, surface, tool, args) as event:
+            start_time = time.time()
 
-        # Backward-compatible aliases.
-        if n_results is not None:
-            max_results = n_results
-        if min_score is not None:
-            min_score_threshold = min_score
-        project = self._canonical_project_name(project)
+            # Backward-compatible aliases.
+            if n_results is not None:
+                max_results = n_results
+            if min_score is not None:
+                min_score_threshold = min_score
+            project = self._canonical_project_name(project)
 
-        if collections is None:
-            collections = [
-                self.config.facts_collection,
-                self.config.runbooks_collection,
-                self.config.project_overviews_collection,
-                self.config.memory_cards_collection,
-                self.config.docs_collection,
-                self.config.code_collection,
-                self.config.discoveries_collection,
-                self.config.conversations_collection,
+            if collections is None:
+                collections = [
+                    self.config.facts_collection,
+                    self.config.runbooks_collection,
+                    self.config.project_overviews_collection,
+                    self.config.memory_cards_collection,
+                    self.config.docs_collection,
+                    self.config.code_collection,
+                    self.config.discoveries_collection,
+                    self.config.conversations_collection,
+                ]
+            collections = self._filter_enabled_collections(collections)
+            event["collections"] = collections
+            event["project"] = project
+            if not collections:
+                return SearchResponse(
+                    query=query,
+                    results=[],
+                    total_results=0,
+                    search_time_ms=round((time.time() - start_time) * 1000, 2),
+                )
+
+            candidate_count = max(max_results * 20, 100) if project else max(max_results * 4, max_results)
+            vector_collections = [
+                col_name for col_name in collections
+                if not self._collection_is_keyword_only(col_name)
             ]
-        collections = self._filter_enabled_collections(collections)
-        if not collections:
-            return SearchResponse(
-                query=query,
-                results=[],
-                total_results=0,
-                search_time_ms=round((time.time() - start_time) * 1000, 2),
-            )
+            query_embedding = self._search_embedding(query, event) if vector_collections else None
+            merged: dict[str, dict] = {}
 
-        candidate_count = max(max_results * 20, 100) if project else max(max_results * 4, max_results)
-        vector_collections = [
-            col_name for col_name in collections
-            if not self._collection_is_keyword_only(col_name)
-        ]
-        query_embedding = self.embedder.embed_query(query) if vector_collections else None
-        merged: dict[str, dict] = {}
+            vector_jobs = {}
+            keyword_jobs = {}
+            with ThreadPoolExecutor(max_workers=max(2, len(collections) * 2)) as executor:
+                for col_name in collections:
+                    where = self._build_where_filter(
+                        col_name, project, tags, language, category, confirmed_only
+                    )
+                    keyword_filter = self._build_keyword_filter(
+                        col_name, project, tags, language, category, confirmed_only
+                    )
 
-        vector_jobs = {}
-        keyword_jobs = {}
-        with ThreadPoolExecutor(max_workers=max(2, len(collections) * 2)) as executor:
-            for col_name in collections:
-                where = self._build_where_filter(
-                    col_name, project, tags, language, category, confirmed_only
-                )
-                keyword_filter = self._build_keyword_filter(
-                    col_name, project, tags, language, category, confirmed_only
-                )
-
-                if query_embedding is not None and not self._collection_is_keyword_only(col_name):
-                    vector_jobs[
+                    if query_embedding is not None and not self._collection_is_keyword_only(col_name):
+                        vector_jobs[
+                            executor.submit(
+                                self.store.query,
+                                collection=col_name,
+                                query_embedding=query_embedding,
+                                n_results=candidate_count,
+                                where=where if where else None,
+                            )
+                        ] = col_name
+                    keyword_jobs[
                         executor.submit(
-                            self.store.query,
+                            self.keyword_index.search,
+                            query=query,
                             collection=col_name,
-                            query_embedding=query_embedding,
-                            n_results=candidate_count,
-                            where=where if where else None,
+                            limit=candidate_count,
+                            filters=keyword_filter,
+                            raise_errors=True,
                         )
                     ] = col_name
-                keyword_jobs[
-                    executor.submit(
-                        self.keyword_index.search,
-                        query=query,
-                        collection=col_name,
-                        limit=candidate_count,
-                        filters=keyword_filter,
-                    )
-                ] = col_name
 
-            for future, col_name in vector_jobs.items():
-                try:
-                    raw = future.result()
-                except Exception as e:
-                    logger.warning("Vector search failed for collection '%s': %s", col_name, e)
+                for future, col_name in vector_jobs.items():
+                    try:
+                        raw = future.result()
+                    except Exception as e:
+                        event["errors_json"].append({"leg": "vector", "collection": col_name,
+                                                     "type": type(e).__name__})
+                        logger.warning("Vector search failed for collection '%s': %s", col_name, e)
+                        continue
+
+                    if not raw.get("ids") or not raw["ids"][0]:
+                        continue
+
+                    for i in range(len(raw["ids"][0])):
+                        chunk_id = raw["ids"][0][i]
+                        distance = float(raw["distances"][0][i])
+                        vector_score = max(0.0, min(1.0, 1.0 - (distance / 2.0)))
+                        key = f"{col_name}:{chunk_id}"
+
+                        entry = merged.setdefault(
+                            key,
+                            {
+                                "collection": col_name,
+                                "chunk_id": chunk_id,
+                                "content": "",
+                                "metadata": {},
+                                "vector_score": 0.0,
+                                "keyword_score": 0.0,
+                            },
+                        )
+                        entry["cosine"] = 1.0 - distance
+                        entry["vector_score"] = max(entry["vector_score"], vector_score)
+                        entry["content"] = raw["documents"][0][i] or entry["content"]
+                        entry["metadata"] = raw["metadatas"][0][i] or entry["metadata"]
+
+                for future, col_name in keyword_jobs.items():
+                    try:
+                        keyword_results = future.result()
+                    except Exception as e:
+                        event["errors_json"].append({"leg": "keyword", "collection": col_name,
+                                                     "type": type(e).__name__})
+                        logger.warning("Keyword search failed for collection '%s': %s", col_name, e)
+                        continue
+
+                    for rank, item in enumerate(keyword_results):
+                        keyword_score = 1.0 / (1.0 + rank)
+                        item_collection = item.get("collection") or col_name
+                        key = f"{item_collection}:{item['chunk_id']}"
+
+                        entry = merged.setdefault(
+                            key,
+                            {
+                                "collection": item_collection,
+                                "chunk_id": item["chunk_id"],
+                                "content": "",
+                                "metadata": {},
+                                "vector_score": 0.0,
+                                "keyword_score": 0.0,
+                            },
+                        )
+                        entry["bm25"] = item.get("bm25_score")
+                        entry["kw_rank"] = rank
+                        entry["keyword_score"] = max(entry["keyword_score"], keyword_score)
+                        entry["content"] = item.get("content") or entry["content"]
+                        entry["metadata"] = item.get("metadata") or entry["metadata"]
+
+            event["n_candidates"] = len(merged)
+            all_results: list[tuple[SearchResult, dict]] = []
+            for item in merged.values():
+                metadata = item["metadata"] or {}
+                if project and not self._metadata_matches_project(metadata, project):
+                    continue
+                status = metadata.get("status", "active")
+                if item["collection"] == self.config.memory_cards_collection:
+                    if status in {"superseded", "deprecated", "cancelled"}:
+                        continue
+                elif status != "active":
                     continue
 
-                if not raw.get("ids") or not raw["ids"][0]:
+                trust_level = str(metadata.get("trust_level", "T4") or "T4")
+                trust_boost = {
+                    "T1": 1.00,
+                    "T2": 0.95,
+                    "T3": 0.85,
+                    "T4": 0.70,
+                }.get(trust_level, 0.70)
+
+                if item["collection"] == self.config.memory_cards_collection:
+                    trust_boost *= {
+                        "active_verified": 1.00,
+                        "verified": 1.00,
+                        "current": 1.00,
+                        "active": 0.95,
+                        "resolved": 0.90,
+                        "failed": 0.88,
+                        "active_unverified": 0.84,
+                        "open_unverified": 0.78,
+                        "historical": 0.58,
+                        "superseded_candidate": 0.45,
+                    }.get(str(status), 0.70)
+                    if not bool(metadata.get("current_truth", False)):
+                        trust_boost *= 0.95
+
+                if self._collection_is_keyword_only(item["collection"]) and item["keyword_score"] > 0:
+                    final_score = item["keyword_score"] * trust_boost
+                else:
+                    final_score = ((item["vector_score"] * 0.7) + (item["keyword_score"] * 0.3)) * trust_boost
+                if final_score < min_score_threshold:
                     continue
-
-                for i in range(len(raw["ids"][0])):
-                    chunk_id = raw["ids"][0][i]
-                    distance = float(raw["distances"][0][i])
-                    vector_score = max(0.0, min(1.0, 1.0 - (distance / 2.0)))
-                    key = f"{col_name}:{chunk_id}"
-
-                    entry = merged.setdefault(
-                        key,
-                        {
-                            "collection": col_name,
-                            "content": "",
-                            "metadata": {},
-                            "vector_score": 0.0,
-                            "keyword_score": 0.0,
-                        },
-                    )
-                    entry["vector_score"] = max(entry["vector_score"], vector_score)
-                    entry["content"] = raw["documents"][0][i] or entry["content"]
-                    entry["metadata"] = raw["metadatas"][0][i] or entry["metadata"]
-
-            for future, col_name in keyword_jobs.items():
-                try:
-                    keyword_results = future.result()
-                except Exception as e:
-                    logger.warning("Keyword search failed for collection '%s': %s", col_name, e)
-                    continue
-
-                for rank, item in enumerate(keyword_results):
-                    keyword_score = 1.0 / (1.0 + rank)
-                    item_collection = item.get("collection") or col_name
-                    key = f"{item_collection}:{item['chunk_id']}"
-
-                    entry = merged.setdefault(
-                        key,
-                        {
-                            "collection": item_collection,
-                            "content": "",
-                            "metadata": {},
-                            "vector_score": 0.0,
-                            "keyword_score": 0.0,
-                        },
-                    )
-                    entry["keyword_score"] = max(entry["keyword_score"], keyword_score)
-                    entry["content"] = item.get("content") or entry["content"]
-                    entry["metadata"] = item.get("metadata") or entry["metadata"]
-
-        all_results: list[SearchResult] = []
-        for item in merged.values():
-            metadata = item["metadata"] or {}
-            if project and not self._metadata_matches_project(metadata, project):
-                continue
-            status = metadata.get("status", "active")
-            if item["collection"] == self.config.memory_cards_collection:
-                if status in {"superseded", "deprecated", "cancelled"}:
-                    continue
-            elif status != "active":
-                continue
-
-            trust_level = str(metadata.get("trust_level", "T4") or "T4")
-            trust_boost = {
-                "T1": 1.00,
-                "T2": 0.95,
-                "T3": 0.85,
-                "T4": 0.70,
-            }.get(trust_level, 0.70)
-
-            if item["collection"] == self.config.memory_cards_collection:
-                trust_boost *= {
-                    "active_verified": 1.00,
-                    "verified": 1.00,
-                    "current": 1.00,
-                    "active": 0.95,
-                    "resolved": 0.90,
-                    "failed": 0.88,
-                    "active_unverified": 0.84,
-                    "open_unverified": 0.78,
-                    "historical": 0.58,
-                    "superseded_candidate": 0.45,
-                }.get(str(status), 0.70)
-                if not bool(metadata.get("current_truth", False)):
-                    trust_boost *= 0.95
-
-            if self._collection_is_keyword_only(item["collection"]) and item["keyword_score"] > 0:
-                final_score = item["keyword_score"] * trust_boost
-            else:
-                final_score = ((item["vector_score"] * 0.7) + (item["keyword_score"] * 0.3)) * trust_boost
-            if final_score < min_score_threshold:
-                continue
-            all_results.append(
-                SearchResult(
-                    content=item["content"],
-                    score=round(final_score, 4),
-                    metadata=metadata,
-                    collection=item["collection"],
+                all_results.append(
+                    (SearchResult(
+                        content=item["content"],
+                        score=round(final_score, 4),
+                        metadata=metadata,
+                        collection=item["collection"],
+                    ), item)
                 )
+
+            all_results.sort(key=lambda pair: pair[0].score, reverse=True)
+            top = all_results[:max_results]
+            top_results = [result for result, _ in top]
+            event["n_returned"] = len(top)
+            event["results_json"] = [
+                self._logged_result(rank, result, detail)
+                for rank, (result, detail) in enumerate(top, 1)
+            ]
+
+            search_time = (time.time() - start_time) * 1000  # ms
+
+            logger.info(
+                "Hybrid search completed: query='%s...', results=%s, time=%.2fms",
+                sanitize_text(query)[:50],
+                len(top_results),
+                search_time,
             )
 
-        all_results.sort(key=lambda r: r.score, reverse=True)
-        top_results = all_results[:max_results]
-
-        search_time = (time.time() - start_time) * 1000  # ms
-
-        logger.info(
-            "Hybrid search completed: query='%s...', results=%s, time=%.2fms",
-            query[:50],
-            len(top_results),
-            search_time,
-        )
-
-        return SearchResponse(
-            query=query,
-            results=top_results,
-            total_results=len(all_results),
-            search_time_ms=round(search_time, 2)
-        )
+            return SearchResponse(
+                query=query,
+                results=top_results,
+                total_results=len(all_results),
+                search_time_ms=round(search_time, 2)
+            )
 
     def _build_keyword_filter(
         self,
@@ -768,6 +849,9 @@ class KnowledgeForgeEngine:
         language: str = None,
         category: str = None,
         confirmed_only: bool = False,
+        *,
+        surface: str = "cli",
+        tool: str = "search_knowledge",
     ) -> list[SearchSnippet]:
         """Search and return lean snippets for tool-facing responses."""
         if collections is None:
@@ -792,6 +876,8 @@ class KnowledgeForgeEngine:
             language=language,
             category=category,
             confirmed_only=confirmed_only,
+            surface=surface,
+            tool=tool,
         )
 
         snippets: list[SearchSnippet] = []
@@ -810,9 +896,10 @@ class KnowledgeForgeEngine:
         return snippets
 
     def get_knowledge_context(
-        self, file_path: str, start_line: int, line_count: int
+        self, file_path: str, start_line: int, line_count: int, *, surface: str = "cli"
     ) -> dict:
         """Read a small line window directly from the local filesystem."""
+        self._write_query_log("context", surface, file_path, start_line, line_count)
         if file_path.startswith("memory://"):
             card_id = file_path.removeprefix("memory://")
             card = self.memory_registry.get_card(card_id)
@@ -1827,6 +1914,9 @@ class KnowledgeForgeEngine:
         memory_type: str | None = None,
         max_results: int = 8,
         min_score_threshold: float = 0.25,
+        *,
+        surface: str = "cli",
+        tool: str = "search_memory_cards",
     ) -> SearchResponse:
         """Search extracted memory cards only."""
         return self.search(
@@ -1835,6 +1925,8 @@ class KnowledgeForgeEngine:
             category=memory_type,
             max_results=max_results,
             min_score_threshold=min_score_threshold,
+            surface=surface,
+            tool=tool,
             collections=[self.config.memory_cards_collection],
         )
 
@@ -2730,6 +2822,9 @@ class KnowledgeForgeEngine:
         project: str | None = None,
         max_results: int = 6,
         min_score_threshold: float = 0.35,
+        *,
+        surface: str = "cli",
+        tool: str = "search_semantic_memory",
     ) -> SearchResponse:
         """Search semantic collections only."""
         collection_map = {
@@ -2747,6 +2842,8 @@ class KnowledgeForgeEngine:
             project=project,
             max_results=max_results,
             min_score_threshold=min_score_threshold,
+            surface=surface,
+            tool=tool,
             collections=collections,
         )
 
@@ -2845,12 +2942,14 @@ class KnowledgeForgeEngine:
             })
         return suggestions
 
-    def generate_project_overview(self, project: str) -> SemanticRecord:
+    def generate_project_overview(
+        self, project: str, *, surface: str = "cli", tool: str = "generate_project_overview"
+    ) -> SemanticRecord:
         """Generate and store a first-pass project overview from indexed knowledge."""
         docs = None
         if self._documents_enabled():
-            docs = self.search(query=f"{project} architecture overview", project=project, collections=[self.config.docs_collection], max_results=3)
-        code = self.search(query=f"{project} main entry point architecture", project=project, collections=[self.config.code_collection], max_results=3)
+            docs = self.search(query=f"{project} architecture overview", project=project, collections=[self.config.docs_collection], max_results=3, surface=surface, tool=tool)
+        code = self.search(query=f"{project} main entry point architecture", project=project, collections=[self.config.code_collection], max_results=3, surface=surface, tool=tool)
         discoveries = self.get_discoveries(project=project)[:5]
 
         lines = [f"Project overview for {project}."]
@@ -2880,9 +2979,9 @@ class KnowledgeForgeEngine:
         )
         return self.store_semantic_record(record)
 
-    def bootstrap_project_semantic_coverage(self, project: str) -> dict:
+    def bootstrap_project_semantic_coverage(self, project: str, *, surface: str = "cli") -> dict:
         """Bootstrap semantic coverage for a project with an overview and promotion suggestions."""
-        overview = self.generate_project_overview(project)
+        overview = self.generate_project_overview(project, surface=surface, tool="bootstrap_project_semantic_coverage")
         suggestions = self.suggest_promotions(project=project, limit=10)
         return {
             "project": project,
@@ -3017,7 +3116,10 @@ class KnowledgeForgeEngine:
         after: str = None,
         before: str = None,
         n_results: int = 10,
-        min_score: float = 0.0
+        min_score: float = 0.0,
+        *,
+        surface: str = "cli",
+        tool: str = "search_conversations",
     ) -> SearchResponse:
         """Semantic search over conversations collection.
 
@@ -3033,62 +3135,78 @@ class KnowledgeForgeEngine:
         Returns:
             SearchResponse with results sorted by relevance
         """
-        start_time = time.time()
-        collection = self.config.conversations_collection
+        args = {"project": project, "source_agent": source_agent, "after": after,
+                "before": before, "n_results": n_results, "min_score": min_score}
+        with self._record_search(query, project, surface, tool, args) as event:
+            start_time = time.time()
+            collection = self.config.conversations_collection
 
-        query_embedding = self.embedder.embed_query(query)
+            event["collections"] = [collection]
+            query_embedding = self._search_embedding(query, event)
 
-        # Build where filter
-        filters = []
-        if project:
-            filters.append({"project": project})
-        if source_agent:
-            filters.append({"source_agent": source_agent})
-        if after:
-            filters.append({"timestamp": {"$gte": after}})
-        if before:
-            filters.append({"timestamp": {"$lte": before}})
+            # Build where filter
+            filters = []
+            if project:
+                filters.append({"project": project})
+            if source_agent:
+                filters.append({"source_agent": source_agent})
+            if after:
+                filters.append({"timestamp": {"$gte": after}})
+            if before:
+                filters.append({"timestamp": {"$lte": before}})
 
-        where = None
-        if len(filters) == 1:
-            where = filters[0]
-        elif len(filters) > 1:
-            where = {"$and": filters}
+            where = None
+            if len(filters) == 1:
+                where = filters[0]
+            elif len(filters) > 1:
+                where = {"$and": filters}
 
-        all_results = []
-        try:
-            raw = self.store.query(
-                collection=collection,
-                query_embedding=query_embedding,
-                n_results=n_results,
-                where=where,
+            all_results = []
+            details = {}
+            try:
+                raw = self.store.query(
+                    collection=collection,
+                    query_embedding=query_embedding,
+                    n_results=n_results,
+                    where=where,
+                )
+
+                if raw["ids"] and raw["ids"][0]:
+                    event["n_candidates"] = len(raw["ids"][0])
+                    for i in range(len(raw["ids"][0])):
+                        distance = raw["distances"][0][i]
+                        score = 1.0 - (distance / 2.0)
+                        if score >= min_score:
+                            result = SearchResult(
+                                content=raw["documents"][0][i],
+                                score=round(score, 4),
+                                metadata=raw["metadatas"][0][i],
+                                collection=collection,
+                            )
+                            all_results.append(result)
+                            details[id(result)] = {"chunk_id": raw["ids"][0][i], "cosine": 1.0 - distance}
+            except Exception as e:
+                event["errors_json"].append({"leg": "vector", "collection": collection,
+                                             "type": type(e).__name__})
+                logger.warning(f"Error searching conversations: {e}")
+
+            all_results.sort(key=lambda r: r.score, reverse=True)
+
+            returned = all_results[:n_results]
+            event["n_returned"] = len(returned)
+            event["results_json"] = [
+                self._logged_result(rank, result, details[id(result)])
+                for rank, result in enumerate(returned, 1)
+            ]
+            search_time = (time.time() - start_time) * 1000
+            logger.info(f"Conversation search: query='{sanitize_text(query)[:50]}...', results={len(all_results)}, time={search_time:.2f}ms")
+
+            return SearchResponse(
+                query=query,
+                results=returned,
+                total_results=len(all_results),
+                search_time_ms=round(search_time, 2),
             )
-
-            if raw["ids"] and raw["ids"][0]:
-                for i in range(len(raw["ids"][0])):
-                    distance = raw["distances"][0][i]
-                    score = 1.0 - (distance / 2.0)
-                    if score >= min_score:
-                        all_results.append(SearchResult(
-                            content=raw["documents"][0][i],
-                            score=round(score, 4),
-                            metadata=raw["metadatas"][0][i],
-                            collection=collection,
-                        ))
-        except Exception as e:
-            logger.warning(f"Error searching conversations: {e}")
-
-        all_results.sort(key=lambda r: r.score, reverse=True)
-
-        search_time = (time.time() - start_time) * 1000
-        logger.info(f"Conversation search: query='{query[:50]}...', results={len(all_results)}, time={search_time:.2f}ms")
-
-        return SearchResponse(
-            query=query,
-            results=all_results[:n_results],
-            total_results=len(all_results),
-            search_time_ms=round(search_time, 2),
-        )
 
     def get_conversation(self, session_id: str, start_line: int = None, end_line: int = None) -> str:
         """Read a raw conversation from JSONL archive, formatted as markdown.

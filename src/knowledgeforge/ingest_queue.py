@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import http.client
 import os
 import time
@@ -13,6 +14,8 @@ from typing import Any
 
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
+
+logger = logging.getLogger(__name__)
 
 
 def _state_path(config: KnowledgeForgeConfig) -> Path:
@@ -167,6 +170,12 @@ def run_once(
 
     try:
         engine = engine or KnowledgeForgeEngine(config)
+        query_log = getattr(engine, "query_log", None)
+        if query_log is not None:
+            try:
+                query_log.prune(config.query_log_retention_days)
+            except Exception as exc:
+                logger.warning("Query log prune failed: %s", exc)
         state = load_state(config)
 
         project = pick_next_project(state)

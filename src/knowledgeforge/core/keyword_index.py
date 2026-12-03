@@ -116,6 +116,8 @@ class KeywordIndex:
         collection: str,
         limit: int = 24,
         filters: dict[str, Any] | None = None,
+        *,
+        raise_errors: bool = False,
     ) -> list[dict[str, Any]]:
         match_query = self._build_match_query(query)
         if not match_query:
@@ -163,6 +165,8 @@ class KeywordIndex:
             with self._lock:
                 rows = self._conn.execute(sql, params).fetchall()
         except sqlite3.OperationalError as exc:
+            if raise_errors:
+                raise
             logger.warning("Keyword search failed for query=%r: %s", query, exc)
             return []
 

@@ -26,6 +26,8 @@ queue_app = typer.Typer(help="Deterministic ingestion queue")
 config_app = typer.Typer(help="Configuration management")
 historical_app = typer.Typer(help="Historical session ingestion tooling")
 
+queries_app = typer.Typer(help="Inspect the local search query log")
+app.add_typer(queries_app, name="queries")
 app.add_typer(index_app, name="index")
 app.add_typer(discoveries_app, name="discoveries")
 app.add_typer(semantic_app, name="semantic")
@@ -970,6 +972,38 @@ def memory_audit():
 
 
 # === INGESTION QUEUE ===
+
+def _queries_log():
+    from knowledgeforge.core.query_log import QueryLog
+
+    return QueryLog(KnowledgeForgeConfig.load_config().data_dir)
+
+
+@queries_app.command("tail")
+def queries_tail(limit: int = typer.Option(20, "--limit", min=1, max=1000)):
+    """Print the most recent query events as JSONL."""
+    for event in reversed(_queries_log().events(limit=limit, latest=True)):
+        typer.echo(json.dumps(event))
+
+
+@queries_app.command("stats")
+def queries_stats(days: int = typer.Option(7, "--days", min=1)):
+    """Print search, latency, error and context-follow-up statistics."""
+    typer.echo(json.dumps(_queries_log().stats(days), indent=2))
+
+
+@queries_app.command("export")
+def queries_export(since: str = typer.Option(..., "--since")):
+    """Export events on or after an ISO date or timestamp as JSONL."""
+    from knowledgeforge.core.query_log import timestamp
+
+    try:
+        start = timestamp(since)
+    except ValueError as exc:
+        raise typer.BadParameter("Expected an ISO date or timestamp", param_hint="--since") from exc
+    for event in _queries_log().events(since=start):
+        typer.echo(json.dumps(event))
+
 
 @queue_app.command("run-once")
 def queue_run_once(

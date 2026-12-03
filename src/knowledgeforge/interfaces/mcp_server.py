@@ -17,6 +17,7 @@ mcp = FastMCP("KnowledgeForge")
 
 # Global engine instance (lazy initialized)
 _engine = None
+_surface = "mcp-stdio"
 
 def get_engine() -> KnowledgeForgeEngine:
     global _engine
@@ -66,6 +67,7 @@ def search_knowledge(
         collections=col_list,
         tags=tag_list,
         language=language or None,
+        surface=_surface,
     )
     return [s.model_dump() for s in snippets]
 
@@ -80,7 +82,7 @@ def get_knowledge_context(file_path: str, start_line: int, line_count: int = 80)
         line_count: Number of lines to read
     """
     engine = get_engine()
-    return engine.get_knowledge_context(file_path, start_line, line_count)
+    return engine.get_knowledge_context(file_path, start_line, line_count, surface=_surface)
 
 
 @mcp.tool()
@@ -144,6 +146,7 @@ def search_semantic_memory(
         project=project or None,
         max_results=max_results,
         min_score_threshold=min_score_threshold,
+        surface=_surface,
     )
 
     if not response.results:
@@ -263,6 +266,7 @@ def search_memory_cards(
         memory_type=memory_type or None,
         max_results=max_results,
         min_score_threshold=min_score_threshold,
+        surface=_surface,
     )
     if not response.results:
         return "No structured memory card results found."
@@ -460,7 +464,7 @@ def suggest_semantic_promotions(project: str = "", limit: int = 20) -> str:
 def generate_project_overview(project: str) -> str:
     """Generate and store a first-pass semantic project overview."""
     engine = get_engine()
-    record = engine.generate_project_overview(project)
+    record = engine.generate_project_overview(project, surface=_surface)
     return f"Generated project overview: {record.title} (ID: {record.record_id})"
 
 
@@ -468,7 +472,7 @@ def generate_project_overview(project: str) -> str:
 def bootstrap_project_semantic_coverage(project: str) -> str:
     """Bootstrap semantic coverage for a project with an overview and promotion suggestions."""
     engine = get_engine()
-    result = engine.bootstrap_project_semantic_coverage(project)
+    result = engine.bootstrap_project_semantic_coverage(project, surface=_surface)
     lines = [f"Bootstrapped semantic coverage for {project}:"]
     lines.append(f"- Overview record: {result['overview_title']} ({result['overview_record_id']})")
     lines.append(f"- Suggested promotions: {len(result['suggested_promotions'])}")
@@ -491,10 +495,10 @@ def get_project_context(project: str) -> str:
     docs = None
     if getattr(engine.config, "documents_enabled", True):
         docs = engine.search(query=f"{project} architecture overview", project=project,
-                            collections=[engine.config.docs_collection], n_results=3)
+                            collections=[engine.config.docs_collection], surface=_surface, tool="get_project_context", n_results=3)
     code = engine.search(query=f"{project} main entry point", project=project,
-                        collections=[engine.config.code_collection], n_results=3)
-    memory = engine.search_memory_cards(query=f"{project} decisions constraints failed attempts", project=project, max_results=5)
+                        collections=[engine.config.code_collection], surface=_surface, tool="get_project_context", n_results=3)
+    memory = engine.search_memory_cards(query=f"{project} decisions constraints failed attempts", project=project, max_results=5, surface=_surface, tool="get_project_context")
     discoveries = engine.get_discoveries(project=project)
 
     lines = [f"# Project Context: {project}\n"]
@@ -635,6 +639,7 @@ def search_conversations(
         after=after or None,
         before=before or None,
         n_results=n_results,
+        surface=_surface,
     )
 
     if not response.results:
@@ -786,10 +791,12 @@ def export_discoveries_to_ob1(
 
 def main():
     """Run the MCP server."""
+    global _surface
     logging.basicConfig(level=logging.INFO, stream=sys.stderr)
     transport = os.environ.get("KNOWLEDGEFORGE_MCP_TRANSPORT", "stdio").strip().lower()
     network_transports = {"sse", "streamable-http"}
 
+    _surface = "mcp-http" if transport in network_transports else "mcp-stdio"
     if transport in network_transports:
         # The FastMCP settings object is created at import time, so update it directly.
         host = (

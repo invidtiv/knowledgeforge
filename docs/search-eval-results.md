@@ -138,3 +138,47 @@ The reviewer saw 68 of 70 identical result lists in two locked runs. The two dif
 As-shipped retrieval varied because concurrent FTS queries sometimes failed or returned incorrect rows. With that race fixed, only query 60 differed between the two runs and the aggregate metrics agreed. Compared with the reviewer's first locked run, pruning recovered the `stuck_reports` hit for query 6 by allowing an eligible note to fill the slot. The exact differences are in `rev3-vs-review-locked1.json` in the private audit directory.
 
 For Phase 1's live comparison, the MCP journal from November 8 through the M0 rev 3 check contained five keyword warnings and 83 completed hybrid searches. The live services remain on the pre-fix code.
+
+## M1 — query log
+
+The query log records search surface and tool, effective collections, candidates,
+ranked result IDs, score components, leg failures, total engine latency and
+embedding time. It records context fetches separately. Retention runs through
+the existing ingest-queue entry point. Query log access over HTTP requires a
+direct loopback request. The gateway marks forwarded requests, so it needs to
+be updated before exposing the new REST route during deployment.
+
+An isolated transport smoke test used real MCP HTTP, MCP stdio and REST
+servers with temporary keyword-only data. Each search produced one event
+with the correct surface and result ID. The same test checked the internal
+A2A surface marker, context logging, pruning via the ingest-queue REST
+route and all three CLI commands. Re-run it from the worktree:
+
+```bash
+PYTHONPATH="$PWD/src" KNOWLEDGEFORGE_SECRETS_FILE=/dev/null \
+  /home/bsdev/knowledgeforge/.venv/bin/python \
+  "$HOME/.local/share/knowledgeforge-search-eval-20261203/m1-transport-smoke.py"
+```
+
+Live deployment and its warning comparison are pending. The pre-deployment
+MCP reference is five keyword failure warnings in 83 hybrid searches since
+November 8.
+
+| Measure | M0 baseline of record | M1 |
+|---|---:|---:|
+| On-topic@5 (n=21) | 0.381 | 0.381 |
+| Identifier recall@6 (n=28) | 13/28 | 13/28 |
+| Fact/runbook in top 3 (n=26) | 19/26 | 19/26 |
+| Gold MRR@6 / recall@3 / recall@6 | 0.273 / 0.267 / 0.347 | 0.273 / 0.267 / 0.347 |
+| Graded nDCG@6 | 0.342 | 0.342 |
+| Queries with fewer than six raw results | 1 | 1 |
+| Cached search seconds p50 / p90 | 0.554 / 1.028 | 0.606 / 0.949 |
+| Cached embedding microseconds p50 / p90 | 1.92 / 2.87 | 1.69 / 2.30 |
+
+The fresh-corpus rerun emitted 70 query log rows, zero leg errors and zero
+keyword warnings. All 70 result lists matched M0 rev 3 run 1. No migrations
+were applied beyond the corpus reset's approved date cutoff. The sealed
+39-file snapshot was verified before and after the replay.
+
+The full test suite passed 87 tests with
+`PYTHONPATH="$PWD/src" KNOWLEDGEFORGE_SECRETS_FILE=/dev/null /home/bsdev/knowledgeforge/.venv/bin/python -m pytest -q`.

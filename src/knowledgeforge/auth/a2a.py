@@ -620,6 +620,7 @@ async def run_knowledge_task(
 
     response = await api_client.post(
         "/api/v1/search",
+        headers={"X-KnowledgeForge-Surface": "a2a"},
         json={
             "query": query,
             "project": request.project,

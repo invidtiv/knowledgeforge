@@ -1149,6 +1149,8 @@ async def _proxy_request(request: Request, path: str) -> Response:
     for h in ("host", "authorization", "connection", "transfer-encoding", "x-auth"):
         headers.pop(h, None)
 
+    headers["x-knowledgeforge-proxy"] = "gateway"
+
     body = await request.body()
 
     # Check if this is an SSE request

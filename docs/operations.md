@@ -180,3 +180,37 @@ ps -eo pid,etime,rss,cmd | rg 'knowledgeforge.interfaces.mcp_server'
 - Watchdog script: `~/.local/bin/knowledgeforge-mcp-watchdog.sh`
 - MCP server code: `src/knowledgeforge/interfaces/mcp_server.py`
 
+
+## Search query log
+
+KnowledgeForge writes one event per hybrid or conversation search to
+`query_log.sqlite3` in the configured data directory. The database uses WAL
+and is created with mode 0600. It records the query, filters, surface, tool,
+candidate and result counts, and the ranked result IDs and score components.
+`latency_ms` is elapsed engine time, including embedding. `embed_ms` is the
+embedding portion. `errors_json` records the leg, affected collection when
+applicable, and exception class. Existing service logs carry the diagnostic
+messages. The log also records attempted context reads when a tool calls
+`get_knowledge_context`. Recognizable credential patterns are redacted in
+query and context text before storage.
+
+```bash
+knowledgeforge queries tail --limit 20
+knowledgeforge queries stats --days 7
+knowledgeforge queries export --since 2026-12-01 > search-events.jsonl
+curl -fsS 'http://127.0.0.1:8742/api/v1/queries?since=2026-12-01&limit=100'
+```
+
+The HTTP query log is available on direct loopback requests to the REST
+service. The authentication gateway marks proxied requests so they cannot
+access this route. When deploying the query log for the first time, restart
+the authentication gateway with the new proxy code before restarting the REST
+service.
+
+The existing 15-minute ingest run prunes search and context rows older than
+`query_log_retention_days` (180 by default). Set `query_log_enabled: false`
+to stop recording and automatic pruning. A logging failure emits a warning
+and the search can still return results. A context follow-up matches a
+returned reference on the same surface within 10 minutes and is attributed
+to the most recent matching search. The rate is an estimate when concurrent
+clients on the same surface retrieve the same reference.

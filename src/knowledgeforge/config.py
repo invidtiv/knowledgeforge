@@ -113,6 +113,9 @@ class KnowledgeForgeConfig(BaseSettings):
     # Queue runner
     queue_max_files_per_run: int = 8
     queue_max_chunks_per_run: int = 400
+    query_log_enabled: bool = True
+    query_log_retention_days: int = Field(default=180, ge=1)
+
     queue_time_budget_seconds: int = 240
 
     # Server

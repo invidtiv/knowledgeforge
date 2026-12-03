@@ -1,11 +1,12 @@
 """FastAPI REST server for KnowledgeForge."""
 import time
 import logging
+from ipaddress import ip_address
 from datetime import datetime, timezone
 from typing import Optional
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -250,8 +251,26 @@ app.add_middleware(
 )
 
 
+def _direct_loopback(request: Request) -> bool:
+    if request.client is None or request.headers.get("x-knowledgeforge-proxy"):
+        return False
+    try:
+        return ip_address(request.client.host).is_loopback
+    except ValueError:
+        return False
+
+
+@app.get("/api/v1/queries", include_in_schema=False)
+def query_events(request: Request, since: datetime | None = None,
+                 limit: int = Query(default=100, ge=1, le=1000)):
+    if not _direct_loopback(request):
+        raise HTTPException(status_code=404, detail="Not found")
+    query_log = get_engine().query_log
+    return query_log.events(since=since, limit=limit, latest=True) if query_log else []
+
+
 @app.post("/api/v1/search", response_model=SearchResponse)
-async def search(request: SearchRequest):
+async def search(request: SearchRequest, http_request: Request):
     """
     Search the knowledge base across documents, code, and discoveries.
 
@@ -277,7 +296,9 @@ async def search(request: SearchRequest):
         category=request.category,
         confirmed_only=request.confirmed_only,
         n_results=request.n_results,
-        min_score=request.min_score
+        min_score=request.min_score,
+        surface=("a2a" if _direct_loopback(http_request) and
+                 http_request.headers.get("x-knowledgeforge-surface") == "a2a" else "rest"),
     )
 
 
@@ -299,6 +320,7 @@ async def search_knowledge(request: SearchRequest):
         language=request.language,
         category=request.category,
         confirmed_only=request.confirmed_only,
+        surface="rest",
     )
 
 
@@ -308,7 +330,7 @@ async def get_knowledge_context(request: KnowledgeContextRequest):
     engine = get_engine()
     try:
         return engine.get_knowledge_context(
-            request.file_path, request.start_line, request.line_count
+            request.file_path, request.start_line, request.line_count, surface="rest"
         )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -381,6 +403,7 @@ async def search_semantic_records(request: SearchRequest):
         project=request.project,
         max_results=request.max_results if request.n_results is None else request.n_results,
         min_score_threshold=request.min_score_threshold if request.min_score is None else request.min_score,
+        surface="rest",
     )
 
 
@@ -402,14 +425,14 @@ async def suggest_promotions(request: SemanticBootstrapRequest):
 async def generate_project_overview(request: SemanticBootstrapRequest):
     """Generate and store a first-pass project overview."""
     engine = get_engine()
-    return engine.generate_project_overview(request.project)
+    return engine.generate_project_overview(request.project, surface="rest")
 
 
 @app.post("/api/v1/semantic-records/bootstrap-project")
 async def bootstrap_project_semantic_coverage(request: SemanticBootstrapRequest):
     """Bootstrap semantic coverage for a project."""
     engine = get_engine()
-    return engine.bootstrap_project_semantic_coverage(request.project)
+    return engine.bootstrap_project_semantic_coverage(request.project, surface="rest")
 
 
 @app.get("/api/v1/semantic-records")
@@ -525,6 +548,7 @@ async def search_memory_cards(request: SearchRequest):
         memory_type=memory_type,
         max_results=request.max_results if request.n_results is None else request.n_results,
         min_score_threshold=request.min_score_threshold if request.min_score is None else request.min_score,
+        surface="rest",
     )
 
 
@@ -820,6 +844,7 @@ async def search_conversations(request: ConversationSearchRequest):
         before=request.before,
         n_results=request.n_results,
         min_score=request.min_score,
+        surface="rest",
     )
 
 

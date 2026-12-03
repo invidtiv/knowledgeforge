@@ -93,17 +93,19 @@ Design
 - Table `search_events`: `id, ts, surface (mcp-http|mcp-stdio|rest|a2a|cli), tool, query, args_json, project, collections, n_candidates, n_returned, latency_ms, embed_ms, errors_json, results_json`.
 - `results_json` per result: `rank, collection, chunk_id, project, title, score, cosine, bm25, kw_rank`.
 - Table `context_fetches`: `ts, surface, ref, start_line, line_count`, so we can see whether agents open results.
-- Written at the one choke point, [engine.py:420](../src/knowledgeforge/core/engine.py) `search()`, plus `search_conversations()` at line 3012, which does not go through `search()`.
+- `errors_json` includes the failed embedding, keyword or vector leg, with the collection when applicable. `latency_ms` includes end-to-end search computation and `embed_ms` reports its embedding portion separately.
+
+Written at the one choke point, [engine.py:420](../src/knowledgeforge/core/engine.py) `search()`, plus `search_conversations()` at line 3012, which does not go through `search()`.
 
 To do
-- [ ] Implement `QueryLog` (append, prune, stats); a logging failure is caught and never fails a search.
-- [ ] Pass `surface` and `tool` from `mcp_server.py`, `rest_api.py` and `auth/a2a.py` into the engine call.
-- [ ] Log `get_knowledge_context` calls to `context_fetches`.
-- [ ] Config: `query_log_enabled: true`, `query_log_retention_days: 180`; prune from the existing 15-minute queue timer.
-- [ ] CLI: `knowledgeforge queries tail`, `queries stats --days N`, `queries export --since DATE` (JSONL).
-- [ ] REST: `GET /api/v1/queries?since=&limit=` on loopback only.
-- [ ] Tests: one row per search, results captured, logging failure does not break search, prune works.
-- [ ] Document in `docs/operations.md`.
+- [x] Implement `QueryLog` (append, prune, stats); a logging failure is caught and never fails a search.
+- [x] Pass `surface` and `tool` from `mcp_server.py`, `rest_api.py` and `auth/a2a.py` into the engine call.
+- [x] Log `get_knowledge_context` calls to `context_fetches`.
+- [x] Config: `query_log_enabled: true`, `query_log_retention_days: 180`; prune from the existing 15-minute queue timer.
+- [x] CLI: `knowledgeforge queries tail`, `queries stats --days N`, `queries export --since DATE` (JSONL).
+- [x] REST: `GET /api/v1/queries?since=&limit=` on loopback only.
+- [x] Tests: one row per search, results captured, logging failure does not break search, prune works.
+- [x] Document in `docs/operations.md`.
 
 Acceptance criteria
 - One search through each of MCP HTTP (8743), MCP stdio and REST (8742) produces exactly one row each, with the correct `surface` and the full result list.
