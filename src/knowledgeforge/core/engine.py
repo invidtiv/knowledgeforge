@@ -10,10 +10,11 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import re
 import sqlite3
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor
@@ -232,6 +233,32 @@ class KnowledgeForgeEngine:
             is_query=False,
         )
 
+    def _embed_code_chunks(self, texts: list[str]) -> list[list[float]]:
+        cache_path = getattr(self.config, "code_embedding_cache_path", "")
+        if not cache_path:
+            return self._embed_for_ingest(texts)
+
+        from hashlib import sha256
+        from struct import unpack
+
+        cache_uri = Path(cache_path).expanduser().resolve().as_uri() + "?mode=ro"
+        provider = self.embedder._resolved_provider()
+        model = self.embedder.model_name
+        cached = {}
+        with closing(sqlite3.connect(cache_uri, uri=True)) as db:
+            for index, text in enumerate(texts):
+                digest = sha256(text.encode()).hexdigest()
+                row = db.execute(
+                    "SELECT vector FROM embeddings WHERE provider=? AND model=? AND digest=?",
+                    (provider, model, digest),
+                ).fetchone()
+                if row is not None:
+                    cached[index] = list(unpack(f"<{self.embedder.dimension}f", row[0]))
+
+        missing = [text for index, text in enumerate(texts) if index not in cached]
+        fresh = iter(self._embed_for_ingest(missing))
+        return [cached[index] if index in cached else next(fresh) for index in range(len(texts))]
+
     def _should_ignore_project_path(
         self,
         path: Path,
@@ -260,8 +287,15 @@ class KnowledgeForgeEngine:
             tracked = subprocess.check_output(
                 ["git", "-C", str(root), "ls-files", "-z", "--cached", "--deduplicate"]
             )
-            paths = [root / os.fsdecode(entry) for entry in tracked.split(b"\0") if entry]
-            paths = [path for path in paths if not path.is_symlink() and path.is_file()]
+            resolved_root = root.resolve()
+            paths = []
+            for entry in tracked.split(b"\0"):
+                if not entry:
+                    continue
+                relative = Path(os.fsdecode(entry))
+                path = root / relative
+                if path.is_file() and path.resolve() == resolved_root / relative:
+                    paths.append(path)
         else:
             paths = []
             for dirpath, dirnames, filenames in os.walk(root):
@@ -437,7 +471,9 @@ class KnowledgeForgeEngine:
         if keyword_only:
             self.keyword_index.delete_by_file_path(collection, file_path)
         else:
-            embeddings = self._embed_for_ingest(contents)
+            embed = (self._embed_code_chunks if collection == self.config.code_collection
+                     else self._embed_for_ingest)
+            embeddings = embed(contents)
             self.store.add(collection, ids, contents, embeddings, metadatas)
         self.keyword_index.upsert_chunks(collection, ids, contents, metadatas)
 
@@ -1486,6 +1522,36 @@ class KnowledgeForgeEngine:
 
     def ingest_project(self, project_path: str, project_name: str, full_reindex: bool = False) -> IngestResult:
         """Ingest a project directory, handling both markdown and code files."""
+        if not self._documents_enabled():
+            from knowledgeforge.ingestion.code_reconcile import reconcile_project
+
+            start = time.monotonic()
+            root = Path(project_path).expanduser().resolve()
+            project = next(
+                (entry for entry in self.config.project_paths
+                 if Path(entry["path"]).expanduser().resolve() == root),
+                None,
+            )
+            if project is None:
+                return IngestResult(
+                    files_processed=0, files_skipped=0, chunks_created=0,
+                    errors=[f"Configured project not found: {project_path}"], duration_seconds=0,
+                )
+            try:
+                result = reconcile_project(
+                    self, project, max_files=sys.maxsize, deadline=float("inf"),
+                    empty={}, force=full_reindex,
+                )
+            except Exception as exc:
+                return IngestResult(
+                    files_processed=0, files_skipped=0, chunks_created=0, errors=[str(exc)],
+                    duration_seconds=time.monotonic() - start,
+                )
+            return IngestResult(
+                files_processed=result["handled"], files_skipped=0, chunks_created=result["written"],
+                duration_seconds=time.monotonic() - start,
+            )
+
         result = self.ingest_project_batch(
             project_path,
             project_name,
@@ -1683,6 +1749,31 @@ class KnowledgeForgeEngine:
                     duration_seconds=0
                 )
 
+        if collection == self.config.code_collection:
+            from knowledgeforge.ingestion.code_reconcile import replace_code_file
+            from knowledgeforge.ingestion.path_rules import is_tracked_project_file
+
+            resolved = path.resolve()
+            if (not detected_project_name or project_root is None or resolved != path.absolute()
+                    or suffix not in code_exts):
+                return IngestResult(files_processed=0, files_skipped=1, chunks_created=0, duration_seconds=0)
+            override = self.config.get_project_ingest_override(detected_project_name)
+            ignores = [*self.config.ignore_patterns, *override.ignore_patterns]
+            if override.skip_code or self._should_ignore_project_path(resolved, project_root, ignores):
+                return IngestResult(files_processed=0, files_skipped=1, chunks_created=0, duration_seconds=0)
+            try:
+                if not is_tracked_project_file(resolved, project_root):
+                    return IngestResult(files_processed=0, files_skipped=1, chunks_created=0, duration_seconds=0)
+                canonical_path = str(resolved)
+                indexed_hash = self.keyword_index.get_file_hash(collection, canonical_path)
+                if indexed_hash == compute_file_hash(canonical_path):
+                    return IngestResult(files_processed=0, files_skipped=1, chunks_created=0, duration_seconds=0)
+                count = replace_code_file(self, canonical_path, detected_project_name)
+                return IngestResult(files_processed=bool(count), files_skipped=not count, chunks_created=count, duration_seconds=time.time() - start)
+            except Exception as exc:
+                logger.warning("Failed to reconcile code file %s: %s", path, exc)
+                return IngestResult(files_processed=0, files_skipped=0, chunks_created=0, errors=[str(exc)], duration_seconds=time.time() - start)
+
         try:
             if collection == self.config.docs_collection:
                 if not self.obsidian_parser:
@@ -1709,12 +1800,13 @@ class KnowledgeForgeEngine:
                     duration_seconds=0
                 )
 
+            contents = [c.content for c in chunks]
+            embeddings = self._embed_for_ingest(contents)
+
             # Delete old and insert new
             self.store.delete_by_file_path(collection, chunks[0].file_path)
             self.keyword_index.delete_by_file_path(collection, chunks[0].file_path)
 
-            contents = [c.content for c in chunks]
-            embeddings = self._embed_for_ingest(contents)
             ids = [c.chunk_id for c in chunks]
             metadatas = [c.to_metadata() for c in chunks]
 

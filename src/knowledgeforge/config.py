@@ -79,6 +79,7 @@ class KnowledgeForgeConfig(BaseSettings):
     embedding_model: str = "nomic-ai/nomic-embed-text-v1.5"
     embedding_device: str = "cpu"
     embedding_batch_size: int = 16
+    code_embedding_cache_path: str = ""  # optional read-only rebuild cache
     embedding_provider: str = "auto"
     openai_api_key: str = ""
     openrouter_api_key: str = ""

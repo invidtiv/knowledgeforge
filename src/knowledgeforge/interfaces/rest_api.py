@@ -729,8 +729,11 @@ def ingest(request: IngestRequest, http_request: Request):
 
 
 def _record_successful_ingest(request: Request, result: IngestResult) -> IngestResult:
-    if result.chunks_created and not result.errors:
-        request.app.state.last_ingest_at = datetime.now(timezone.utc)
+    if result.chunks_created:
+        from knowledgeforge.ingest_queue import record_chunk_ingest
+
+        timestamp = record_chunk_ingest(get_engine().config)
+        request.app.state.last_ingest_at = datetime.fromtimestamp(timestamp, timezone.utc)
     return result
 
 
@@ -757,52 +760,27 @@ def semantic_audit():
 
 @app.get("/api/v1/queue/status")
 def queue_status():
-    """Return ingestion queue status summary and per-project details."""
-    import time as _time
-    from knowledgeforge.ingest_queue import load_state, _state_path
+    """Return the operational daily code sweep status."""
+    from knowledgeforge.ingest_queue import read_code_sweep_state, read_last_chunk_ingest
 
     config = get_engine().config
-    state_path = _state_path(config)
-
-    if not state_path.exists():
-        return {"status": "no_queue", "message": "No queue state file found."}
-
-    state = load_state(config, persist=False)
-    projects = state.get("projects", [])
-    counts = {"pending": 0, "running": 0, "retry": 0, "done": 0}
-    for p in projects:
-        s = p.get("status", "pending")
-        counts[s] = counts.get(s, 0) + 1
-
-    # Error frequency
-    from collections import Counter
-    error_counter = Counter()
-    for p in projects:
-        err = (p.get("last_error") or "").strip()
-        if err:
-            first_line = err.split(";")[0].split("\n")[0][:120]
-            error_counter[first_line] += 1
-
-    last_success = max((p.get("last_success_at") or 0 for p in projects), default=0)
-    last_attempt = max((p.get("last_attempt_at") or 0 for p in projects), default=0)
-
+    state = read_code_sweep_state(config)
+    pending = state.get("pending", [])
     return {
-        "total_projects": len(projects),
-        "counts": counts,
-        "progress_pct": round(counts["done"] / len(projects) * 100, 1) if projects else 0,
-        "last_success_at": last_success or None,
-        "last_attempt_at": last_attempt or None,
-        "top_errors": [{"error": e, "count": c} for e, c in error_counter.most_common(10)],
-        "projects": projects,
+        "status": "in_progress" if pending else "idle" if state else "not_started",
+        "total_projects": len(config.project_paths),
+        "remaining_projects": pending,
+        "started_at": state.get("started_at"),
+        "last_success_at": read_last_chunk_ingest(config),
     }
 
 
 @app.post("/api/v1/queue/run-once", dependencies=[Depends(_serialize_write)])
 def queue_run_once():
     engine = get_engine()
-    from knowledgeforge.ingest_queue import run_once
+    from knowledgeforge.ingest_queue import reconcile_code_queue
 
-    return run_once(config=engine.config, engine=engine)
+    return reconcile_code_queue(engine)
 
 
 @app.get("/api/v1/stats")

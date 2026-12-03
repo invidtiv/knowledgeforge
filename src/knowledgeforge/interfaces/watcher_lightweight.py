@@ -4,6 +4,7 @@ This module provides a minimal watcher that uses the REST API instead of
 loading the full KnowledgeForgeEngine. Reduces memory usage from ~7GB to ~100MB.
 """
 import os
+import subprocess
 import time
 import logging
 import threading
@@ -15,7 +16,7 @@ from watchdog.observers import Observer
 from watchdog.events import FileSystemEventHandler, FileModifiedEvent, FileCreatedEvent, FileDeletedEvent, FileMovedEvent
 
 from knowledgeforge.config import KnowledgeForgeConfig
-from knowledgeforge.ingestion.path_rules import should_ignore_project_path
+from knowledgeforge.ingestion.path_rules import is_tracked_project_file, should_ignore_project_path
 
 logger = logging.getLogger(__name__)
 
@@ -108,7 +109,13 @@ class LightweightWatcher:
         """Trigger file indexing via REST API."""
         try:
             url = f"{self.api_url}/api/v1/ingest"
-            project_name, _ = self._project_for_path(path)
+            project_name, root = self._project_for_path(path)
+            if Path(path).suffix.lower() in self.config.code_extensions:
+                path_obj = Path(path).absolute()
+                if not root or path_obj.is_symlink() or path_obj.resolve() != path_obj:
+                    return True
+                if not is_tracked_project_file(path_obj, root):
+                    return True
             payload = {
                 "path": path,
                 "project_name": project_name,
@@ -125,6 +132,9 @@ class LightweightWatcher:
                 logger.error(f"Failed to index {path}: HTTP {response.status_code}")
                 return False
 
+        except subprocess.CalledProcessError:
+            logger.warning("Could not check Git tracking for %s", path)
+            return False
         except requests.exceptions.ConnectionError:
             logger.error(f"REST API unavailable at {self.api_url}")
             return False

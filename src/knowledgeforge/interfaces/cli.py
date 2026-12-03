@@ -233,6 +233,36 @@ def _offline_vector_report(collection: str | None, *, apply: bool = False) -> di
                            embedder=embedder, embedding_batch_size=config.embedding_batch_size)
 
 
+@index_app.command("reset-code")
+def index_reset_code(apply: bool = typer.Option(False, "--apply")):
+    """Preview or recreate the code collection with the API stopped."""
+    from knowledgeforge.core.keyword_index import KeywordIndex
+    from knowledgeforge.core.store import VectorStore
+    from knowledgeforge.ingest_queue import code_sweep_state_path
+
+    config = KnowledgeForgeConfig.load_config()
+    if _api_listening(config):
+        typer.echo("Stop the KnowledgeForge API before opening the vector store directly.", err=True)
+        raise typer.Exit(1)
+    if not apply:
+        typer.echo("Back up the vector store, keyword index and queue state before applying.")
+        return
+
+    collection = config.code_collection
+    if collection in {config.docs_collection, config.discoveries_collection,
+                      config.conversations_collection, config.memory_cards_collection,
+                      config.facts_collection, config.runbooks_collection,
+                      config.project_overviews_collection}:
+        raise typer.BadParameter("Code collection must be distinct from all note collections.")
+
+    store = VectorStore(config.chroma_persist_dir)
+    store.recreate_collection(collection)
+    keyword_index = KeywordIndex(config.keyword_index_path)
+    keyword_index.clear_collection(collection)
+    code_sweep_state_path(config).unlink(missing_ok=True)
+    typer.echo(f"Recreated {collection} and reset its ingestion queue.")
+
+
 @index_app.command("check-vectors")
 def index_check_vectors(collection: str | None = typer.Option(None, "--collection")):
     """Check that every persisted ID has a fetchable vector offline."""
@@ -1134,7 +1164,7 @@ def queue_run_once(
         _warn_if_api_listening(config)
         result = run_once(config)
     console.print_json(data=result)
-    if result.get("status") in {"api_unavailable", "api_timeout"}:
+    if result.get("status") in {"api_unavailable", "api_timeout", "retry"}:
         raise typer.Exit(1)
 
 

@@ -64,12 +64,14 @@ class KeywordIndex:
         ids: list[str],
         documents: list[str],
         metadatas: list[dict[str, Any]],
+        *,
+        remove_ids: list[str] | None = None,
     ) -> None:
-        if not ids:
+        if not ids and not remove_ids:
             return
 
         rows = []
-        deletes = []
+        deletes = [(chunk_id, collection) for chunk_id in (remove_ids or [])]
         for chunk_id, content, metadata in zip(ids, documents, metadatas):
             meta = metadata or {}
             file_path = str(meta.get("file_path") or meta.get("source_file") or "")
@@ -344,6 +346,18 @@ class KeywordIndex:
             "chunk_count": int(row["chunk_count"] or 0),
             "file_count": int(row["file_count"] or 0),
         }
+
+    def project_file_hashes(self, collection: str, project: str) -> dict[str, set[str]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT file_path, json_extract(metadata_json, '$.content_hash') AS hash "
+                "FROM keyword_chunks "
+                "WHERE collection = ? AND project_name = ?", (collection, project)
+            ).fetchall()
+        hashes: dict[str, set[str]] = {}
+        for row in rows:
+            hashes.setdefault(row["file_path"], set()).add(str(row["hash"] or ""))
+        return hashes
 
     def get_file_hash(self, collection: str, file_path: str) -> str:
         with self._lock:

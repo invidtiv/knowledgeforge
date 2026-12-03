@@ -75,17 +75,34 @@ def load_state(config: KnowledgeForgeConfig, *, persist: bool = True) -> dict[st
     return state
 
 
-def save_state(config: KnowledgeForgeConfig, state: dict[str, Any]) -> None:
-    state["updated_at"] = time.time()
-    path = _state_path(config)
+def _write_json(path: Path, payload: Any) -> None:
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
         temp_path = Path(handle.name)
         try:
-            json.dump(state, handle, indent=2)
+            json.dump(payload, handle, indent=2)
             handle.close()
             temp_path.replace(path)
         finally:
             temp_path.unlink(missing_ok=True)
+
+
+def save_state(config: KnowledgeForgeConfig, state: dict[str, Any]) -> None:
+    state["updated_at"] = time.time()
+    _write_json(_state_path(config), state)
+
+
+def read_last_chunk_ingest(config: KnowledgeForgeConfig) -> float | None:
+    path = Path(config.data_dir) / "last_chunk_ingest.json"
+    try:
+        return float(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return None
+
+
+def record_chunk_ingest(config: KnowledgeForgeConfig) -> float:
+    now = time.time()
+    _write_json(Path(config.data_dir) / "last_chunk_ingest.json", now)
+    return now
 
 
 def pick_next_project(state: dict[str, Any]) -> dict[str, Any] | None:
@@ -137,6 +154,75 @@ def _acquire_lock(config: KnowledgeForgeConfig, stale_seconds: int = 3600) -> tu
 
 def _release_lock(config: KnowledgeForgeConfig) -> None:
     _lock_path(config).unlink(missing_ok=True)
+
+
+def code_sweep_state_path(config: KnowledgeForgeConfig) -> Path:
+    return Path(config.data_dir) / "code_reconcile.json"
+
+
+def read_code_sweep_state(config: KnowledgeForgeConfig) -> dict[str, Any]:
+    try:
+        return json.loads(code_sweep_state_path(config).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def reconcile_code_queue(engine: KnowledgeForgeEngine) -> dict[str, Any]:
+    """Run a bounded slice of the current daily code sweep with round-robin fairness."""
+    from knowledgeforge.ingestion.code_reconcile import reconcile_project
+
+    config = engine.config
+    path = code_sweep_state_path(config)
+    state = read_code_sweep_state(config)
+    projects = {
+        project.get("name", Path(project["path"]).name): project
+        for project in config.project_paths
+    }
+    pending = [name for name in state.get("pending", []) if name in projects]
+    if not pending:
+        if time.time() - state.get("started_at", 0) < 86400:
+            return {"status": "idle", "remaining_projects": 0}
+        pending = list(projects)
+        state = {"started_at": time.time(), "empty": {}}
+
+    deadline = time.monotonic() + min(config.queue_time_budget_seconds, 10)
+    remaining = config.queue_max_files_per_run
+    counts = {"handled": 0, "written": 0, "removed": 0}
+    errors = {}
+    for _ in range(len(pending)):
+        if remaining <= 0 or time.monotonic() >= deadline:
+            break
+        name = pending.pop(0)
+        try:
+            result = reconcile_project(
+                engine, {**projects[name], "name": name}, max_files=min(2, remaining),
+                deadline=deadline, empty=state["empty"].setdefault(name, {}),
+            )
+        except Exception as exc:
+            logger.exception("Code reconciliation failed for %s", name)
+            errors[name] = str(exc)
+            pending.append(name)
+            # A failed project may already have used its file allowance.
+            remaining -= min(2, remaining)
+            continue
+        for key in counts:
+            counts[key] += result[key]
+        remaining -= result["handled"]
+        if not result["done"]:
+            pending.append(name)
+        else:
+            state["empty"].pop(name, None)
+
+    state["pending"] = pending
+    _write_json(path, state)
+    if not pending:
+        record_chunk_ingest(config)
+    if engine.query_log is not None:
+        engine.query_log.prune(config.query_log_retention_days)
+    return {
+        "status": "retry" if errors else "partial" if pending else "ok",
+        "remaining_projects": len(pending), **counts, "errors": errors,
+    }
 
 
 def _rest_run_once_url(config: KnowledgeForgeConfig) -> str:
@@ -224,6 +310,8 @@ def run_once(
                 time_budget_seconds=config.queue_time_budget_seconds,
                 progress_callback=persist_progress,
             )
+            if result["chunks_created"]:
+                record_chunk_ingest(config)
             after = next((p for p in engine.list_projects() if p.name == name), None)
 
             project["phase"] = result["phase"]

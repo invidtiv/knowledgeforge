@@ -329,7 +329,9 @@ class VectorStore:
         collection: str,
         ids: Optional[list[str]] = None,
         where: Optional[dict] = None,
-        limit: Optional[int] = None
+        limit: Optional[int] = None,
+        *,
+        include_embeddings: bool = False,
     ) -> dict:
         """Get documents from a collection by IDs or filter.
 
@@ -351,6 +353,8 @@ class VectorStore:
         try:
             col = self._get_collection(collection)
             kwargs = {"include": ["documents", "metadatas"]}
+            if include_embeddings:
+                kwargs["include"].append("embeddings")
 
             if ids:
                 kwargs["ids"] = ids
@@ -552,6 +556,14 @@ class VectorStore:
         except Exception as e:
             logger.error(f"Failed to get file hashes from '{collection}': {e}")
             raise RuntimeError(f"Get file hashes failed for '{collection}': {e}") from e
+
+    def recreate_collection(self, collection: str) -> None:
+        """Create a fresh vector segment during exclusive offline maintenance."""
+        with self._lock:
+            if collection in {entry.name for entry in self.client.list_collections()}:
+                self.client.delete_collection(collection)
+            self._collections.pop(collection, None)
+        self._get_collection(collection)
 
     def clear_collection(self, collection: str) -> None:
         """Clear all items from a collection.

@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import logging
 
 from knowledgeforge.core.engine import KnowledgeForgeEngine
-from knowledgeforge.ingest_queue import load_state
+from knowledgeforge.ingest_queue import read_last_chunk_ingest
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def check_vector_health(engine: KnowledgeForgeEngine, parity: dict) -> dict:
 def check_index_health(engine: KnowledgeForgeEngine) -> dict:
     checked_at = datetime.now(timezone.utc)
     parity = {}
-    queue_last_success = None
+    last_chunk_ingest = None
     search_errors = None
     degraded = False
     try:
@@ -42,10 +42,9 @@ def check_index_health(engine: KnowledgeForgeEngine) -> dict:
         degraded = True
 
     try:
-        state = load_state(engine.config, persist=False)
-        last_success = max((item.get("last_success_at") or 0 for item in state["projects"]), default=0)
+        last_success = read_last_chunk_ingest(engine.config)
         if last_success:
-            queue_last_success = datetime.fromtimestamp(last_success, tz=timezone.utc)
+            last_chunk_ingest = datetime.fromtimestamp(last_success, tz=timezone.utc)
     except Exception as exc:
         logger.warning("Ingest health check failed (%s)", type(exc).__name__)
 
@@ -59,6 +58,6 @@ def check_index_health(engine: KnowledgeForgeEngine) -> dict:
         "status": "degraded" if degraded else "ok",
         "checked_at": checked_at,
         "collection_parity": parity,
-        "last_successful_ingest_at": queue_last_success,
+        "last_successful_ingest_at": last_chunk_ingest,
         "search_errors_last_hour": search_errors,
     }

@@ -1,5 +1,6 @@
 """Shared project-relative ignore rules for scanning and watching."""
 import os
+import subprocess
 from pathlib import Path
 
 
@@ -21,3 +22,14 @@ def should_ignore_project_path(path: Path, root: Path, patterns: list[str]) -> b
         elif normalized == path.name or normalized in components:
             return True
     return False
+
+
+def is_tracked_project_file(path: Path, root: Path) -> bool:
+    """Check a single watcher path against the project's Git index, if any."""
+    if not (root / ".git").exists():
+        return True
+    relative = path.relative_to(root)
+    tracked = subprocess.check_output(
+        ["git", "-C", str(root), "--literal-pathspecs", "ls-files", "-z", "--cached", "--", str(relative)]
+    )
+    return os.fsencode(relative) in tracked.split(b"\0")
