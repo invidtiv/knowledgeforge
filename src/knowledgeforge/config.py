@@ -135,6 +135,8 @@ class KnowledgeForgeConfig(BaseSettings):
     # Server
     rest_host: str = "127.0.0.1"
     rest_port: int = 8742
+    health_parity_refresh_seconds: int = Field(default=60, ge=1)
+    health_vector_refresh_seconds: int = Field(default=3600, ge=1)
     mcp_transport: str = "stdio"
 
     # Watcher

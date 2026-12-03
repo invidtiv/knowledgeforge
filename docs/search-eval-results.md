@@ -1194,3 +1194,18 @@ The external `server-health/health-check.sh` patch is prepared as
 requires a dated copy of the original. The existing firewall check
 is unchanged because the noninteractive iptables listing required a
 password. No live changes were made.
+
+### M5c–g startup and refresh revision
+
+Scratch listened in 2.35 s and reported `warming`. A search sent then
+returned six results in 2.01 s. Health reached `ok` in 17.69 s, and
+the next search returned in 1.14 s. Cached health under 12 searches
+had a 46 ms median and 685 ms maximum. Warm-up no longer delays
+listener startup.
+
+The warm full-filter pass took 17.35 s. The parity sample took
+about 97 ms and an isolated keyword count took 123 ms. With parity
+every 60 s and vectors hourly, the estimated sampler wall-time duty is
+0.64%. Both cadences are configurable. Re-measure the full-filter
+pass after the code index rebuild. A warming response stays healthy
+for up to ten minutes, with no watchdog journal message.

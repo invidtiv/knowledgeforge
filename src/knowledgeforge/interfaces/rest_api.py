@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
-from knowledgeforge.interfaces.index_health import HEALTH_REFRESH_SECONDS, VECTOR_REFRESH_SECONDS, check_index_health, check_vector_health
+from knowledgeforge.interfaces.index_health import check_index_health, check_vector_health
 from knowledgeforge.core.models import (
     SearchResponse,
     SearchSnippet,
@@ -236,11 +236,11 @@ async def _refresh_index_health(app: FastAPI, engine: KnowledgeForgeEngine):
             if app.state.index_health["status"] == "warming":
                 app.state.index_health = {**snapshot, "status": "warming", "vector_self_test": {}}
             vectors = await run_in_threadpool(check_vector_health, engine, snapshot["collection_parity"])
-            vector_due = started + VECTOR_REFRESH_SECONDS
+            vector_due = started + engine.config.health_vector_refresh_seconds
         if any(result["status"] == "error" for result in vectors.values()):
             snapshot["status"] = "degraded"
         app.state.index_health = {**snapshot, "vector_self_test": vectors}
-        await asyncio.sleep(max(0, started + HEALTH_REFRESH_SECONDS - time.monotonic()))
+        await asyncio.sleep(max(0, started + engine.config.health_parity_refresh_seconds - time.monotonic()))
 
 
 @asynccontextmanager

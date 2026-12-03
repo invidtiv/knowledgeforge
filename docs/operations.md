@@ -365,8 +365,11 @@ in the background. Health remains `warming` until the first sample
 completes. The warm-up uses stored embeddings and checks every
 distinct `project_norm` filter. Empty and keyword-only collections
 are reported without opening a vector segment. Parity and last-hour
-telemetry refresh every 60 seconds. Filter checks refresh every ten
-minutes. Health serves the latest snapshot without acquiring the
+telemetry refresh every 60 seconds by default
+(`health_parity_refresh_seconds`). Full filter checks run at startup
+and then hourly by default (`health_vector_refresh_seconds`). A warm
+pass on the current index takes about 17 seconds and will grow with
+the code index. Re-measure it after the code index rebuild. Health serves the latest snapshot without acquiring the
 keyword-index lock. The error rate counts searches with at least one
 failed leg, including recovered fallback errors.
 

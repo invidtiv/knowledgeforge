@@ -6,10 +6,6 @@ from knowledgeforge.core.engine import KnowledgeForgeEngine
 from knowledgeforge.ingest_queue import load_state
 
 logger = logging.getLogger(__name__)
-HEALTH_REFRESH_SECONDS = 60
-
-
-VECTOR_REFRESH_SECONDS = 600
 
 
 def check_vector_health(engine: KnowledgeForgeEngine, parity: dict) -> dict:
