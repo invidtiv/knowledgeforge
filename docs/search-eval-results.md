@@ -182,3 +182,27 @@ were applied beyond the corpus reset's approved date cutoff. The sealed
 
 The full test suite passed 87 tests with
 `PYTHONPATH="$PWD/src" KNOWLEDGEFORGE_SECRETS_FILE=/dev/null /home/bsdev/knowledgeforge/.venv/bin/python -m pytest -q`.
+
+### M1 deployed (2026-12-03)
+
+Local master fast-forwarded to `7ead921` with rollback tag
+`pre-search-quality-m1` at `c16410f`. Restart-to-ready intervals were 2.768 s
+for the auth gateway, 7.780 s for REST, and 2.613 s for MCP. REST health was
+`ok`, both timers were scheduled, and the watcher and station-kit remained
+active throughout.
+
+REST and MCP HTTP each returned three results and wrote one event with all
+three ranked IDs, as rows 1 and 2. Direct REST query listing returned both
+rows. The same request through the gateway returned 403. The database mode
+was 0600. The API and MCP journals each had one search, zero keyword warnings
+and zero tracebacks since restart, compared with the historical MCP count of
+five warnings over 83 searches.
+
+`queries stats --days 1` reported two searches, zero empty responses, zero
+failed legs or affected collections, engine latency p50/p90 3.686/10.026 s,
+embedding p50/p90 0.559/0.617 s, and context follow-up rate zero. This sample
+contains only the two first post-restart probes.
+
+The machine AGENTS.md has no KnowledgeForge service rows. The deploy entry
+is in the operational changelog and the service-registry gap is left for
+Phase 5g.
