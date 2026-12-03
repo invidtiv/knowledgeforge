@@ -686,3 +686,67 @@ See `m5a-hop.json`, `m5a-hop-decomposed.json` and disposable query-log
 event IDs 336–497. The first two scratch runs lost an MCP HTTP connection
 before the full replay completed. The third completed with both services
 exiting cleanly. The disconnect cause is unconfirmed.
+
+### M5a/5e revision 2
+
+The fresh reset, keyword reconcile and project normalization produced
+70/70 ranked lists identical to M4. All quality measures in the table
+above held. Cached search p50/p90 was 0.307/0.458 s, with embedding
+lookup p50/p90 at 0.002/0.002 ms. The 39-file snapshot verified after
+the replay. The full suite passed 115 tests with four Starlette
+TestClient timeout deprecation warnings. A five-second delayed write
+left REST search within 0.5 s of its isolated time and health under
+300 ms. The mixed REST concurrency test preserved discovery and card
+parity and logged zero failed legs. Against the previous registry
+class at `31e3144`, the shared-connection test failed with
+`sqlite3.OperationalError: cannot start a transaction within a transaction`.
+
+| Shared state | Concurrency protection |
+|---|---|
+| Engine and configuration | Initialized in a worker during API lifespan. Runtime settings are read-only. Request-local search events and ranking state are independent. |
+| Keyword index | Existing lock guards the shared SQLite connection. |
+| Memory registry | A reentrant lock guards every use of its shared SQLite connection, including deduplication and status read-modify-write. |
+| Chroma | Existing store lock guards lazy client and collection setup. Chroma handles concurrent operations in one process. API mutations share one write gate. Metadata inventory uses short-lived read-only SQLite connections. |
+| Discovery manager and promoter | Request-local records. The API write gate spans deduplication, vector/keyword changes, and vault promotion. |
+| Code and Obsidian parsers, metadata enricher | Shared parser caches are used by serialized ingestion. Enrichment requests use request-local network state. |
+| Embedder and answer synthesis | API-backed embedding requests use per-call HTTPX requests. Local model loading and encoding share a separate lock. Answer synthesis snapshots cards with the registry lock and releases it before network I/O. |
+| Query log | Per-operation SQLite connections. A short writer lock guards initialization and telemetry appends. WAL serves concurrent readers. |
+| Ingest queue | REST queue writes share the API write gate. The queue retains its on-disk maintenance marker. Status only reads; atomic replacement prevents partial JSON reads. Direct maintenance still requires quiescing API owners. |
+| OB1 | Per-request clients. Import shares the local write gate. Export reads the local store and writes to the remote destination. |
+
+The asynchronous write gate runs before entering the worker pool.
+Waiting writes consume no worker threads. Health uses its own worker
+and never acquires the API write gate. Startup reconciliation happens
+before the API admits requests. Direct reconciliation remains an
+offline CLI command.
+
+Run the prior section's commands with `m5a-rev2-ranked.json` and replace
+`m5a-hop.py` with `m5a-rev2-hop.py`. The latter runs
+`m5a-soak.py "$PWD"` against scratch ports 18742/18743 after the paired
+benchmark and uses the watchdog-safe `python -c` launch. Evidence is in
+the private audit directory, `m5a-rev2-hop.stdout` and
+`m5a-rev2-services.log`.
+
+| Scratch test | Planner at 31e3144 | Revision 2 |
+|---|---:|---:|
+| Eight REST searches, sequential sum | 1.87 s | 2.29 s |
+| Eight REST searches, parallel wall | 2.95 s | 1.77 s |
+| Health under 12 REST searches, median / max | 127 / 1,600 ms | 107 / 1,192 ms |
+| One MCP session, p50 / p90 | 305 / 470 ms | 357 / 589 ms |
+| Four MCP sessions, p50 / p90 | 1,144 / 1,607 ms | 1,300 / 1,906 ms |
+
+The MCP soak completed 150/150 sequential and 300/300 concurrent-session
+calls with no MCP or REST errors. The paired replay returned identical
+ordered refs and confidence on all 70 queries. All 20 no-answer probes
+returned empty / low. End-to-end p50/p90 was 291/510 ms on REST and
+350/547 ms on MCP HTTP. While both listeners were active, only scratch
+API PID 2897466 held the vector store.
+
+Four-session MCP latency did not improve. The installed FastMCP
+`FuncMetadata.call_fn_with_arg_validation` calls synchronous tools
+inline. With a two-second synthetic ingest response, the direct scratch
+HTTP search completed in 27 ms and a second MCP session's search
+waited 2,064 ms. Reproduce with `"$python" "$audit/m5a-mcp-blocking-probe.py"`.
+The same head-of-line blocking therefore remains at MCP dispatch.
+The prior disconnected benchmarks were watchdog kills, confirmed by its
+journal for both PIDs. No live changes were made.
