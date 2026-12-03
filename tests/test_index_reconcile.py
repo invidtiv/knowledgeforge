@@ -58,17 +58,24 @@ def test_reconcile_repairs_missing_and_orphans_and_health_reports_drift(engine, 
     engine.store.add(collection, ["missing"], ["needle"], [[1.0, 0.0]], [{"status": "active"}])
     engine.keyword_index.upsert_chunks(collection, ["orphan"], ["orphan"], [{}])
     monkeypatch.setattr(rest_api, "_engine", engine)
+    dry = engine.reconcile_keyword_index(collection, dry_run=True)
+    assert dry[collection] == {"missing": 1, "orphans": 1}
+    assert engine.keyword_index.collection_ids(collection) == {"orphan"}
+    # Counts can match even when IDs differ; the explicit reconcile detects this.
+    engine.keyword_index.delete_by_ids(collection, ["orphan"])
     with TestClient(rest_api.app) as client:
-        dry = engine.reconcile_keyword_index(collection, dry_run=True)
-        assert dry[collection] == {"missing": 1, "orphans": 1}
-        assert engine.keyword_index.collection_ids(collection) == {"orphan"}
-        # Counts can match even when IDs differ; the explicit reconcile detects this.
-        engine.keyword_index.delete_by_ids(collection, ["orphan"])
-        assert client.get("/api/v1/health").json()["status"] == "degraded"
+        first = client.get("/api/v1/health").json()
+        assert first["status"] == "degraded"
+        assert first["vector_self_test"][collection]["status"] == "ok"
         engine.keyword_index.upsert_chunks(collection, ["orphan"], ["orphan"], [{}])
         assert engine.reconcile_keyword_index(collection) == dry
         assert engine.keyword_index.collection_ids(collection) == {"missing"}
         assert engine.reconcile_keyword_index(collection, dry_run=True)[collection] == {"missing": 0, "orphans": 0}
+        cached = client.get("/api/v1/health").json()
+        assert cached["status"] == "degraded"
+        assert cached["checked_at"] == first["checked_at"]
+
+    with TestClient(rest_api.app) as client:
         assert client.get("/api/v1/health").json()["status"] == "ok"
         parity = client.get("/api/v1/stats").json()["collection_parity"]
         assert parity[collection] == {"vector_count": 1, "keyword_count": 1,
@@ -81,3 +88,51 @@ def test_startup_reconciles_only_small_collections(engine):
     restarted = KnowledgeForgeEngine(engine.config)
     assert restarted.keyword_index.collection_ids(engine.config.discoveries_collection) == {"discoveries-1"}
     assert not restarted.keyword_index.collection_ids(engine.config.code_collection)
+
+
+def test_health_marks_vector_failure_and_skips_empty_collections(engine, monkeypatch):
+    collection = engine.config.discoveries_collection
+    engine.store_discovery("vector self-test record")
+    monkeypatch.setattr(rest_api, "_engine", engine)
+    called = []
+
+    def self_test(name):
+        called.append(name)
+        raise RuntimeError("simulated vector failure")
+
+    monkeypatch.setattr(engine.store, "self_test", self_test)
+    with TestClient(rest_api.app) as client:
+        health = client.get("/api/v1/health").json()
+        assert health["status"] == "degraded"
+        assert health["vector_self_test"][collection] == {"status": "error", "error": "RuntimeError"}
+        assert health["vector_self_test"][engine.config.facts_collection] == {"status": "empty"}
+        assert engine.config.docs_collection not in health["vector_self_test"]
+        assert called == [collection]
+
+
+def test_health_checks_every_project_filter_and_names_the_failure(engine, monkeypatch):
+    collection = engine.config.discoveries_collection
+    meta = [{"project": "First"}, {"project": "second"}]
+    engine.store.add(collection, ["one", "two"], ["first", "second"], [[1.0, 0.0], [0.0, 1.0]], meta)
+    engine.reconcile_keyword_index(collection)
+    raw = engine.store._get_collection(collection)
+    original_query = raw.query
+    seen = []
+
+    def query(**kwargs):
+        where = kwargs.get("where")
+        seen.append(where)
+        if where == {"project_norm": "second"}:
+            raise RuntimeError("simulated project filter failure")
+        return original_query(**kwargs)
+
+    monkeypatch.setattr(type(raw), "query", lambda _self, **kw: query(**kw))
+    monkeypatch.setattr(rest_api, "_engine", engine)
+    with TestClient(rest_api.app) as client:
+        for _ in range(2):
+            snapshot = client.get("/api/v1/health").json()
+            assert snapshot["status"] == "degraded"
+            assert snapshot["vector_self_test"][collection] == {
+                "status": "error", "failing_projects": {"second": "RuntimeError"},
+            }
+    assert seen == [None, {"project_norm": "first"}, {"project_norm": "second"}]

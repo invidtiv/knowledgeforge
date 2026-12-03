@@ -270,12 +270,12 @@ To do
 - [ ] With services stopped and a backup taken, drop and rebuild the `codebase` collection from the approved project list (re-embedding about 8,000 chunks; cost is small, confirm against current pricing before running).
 
 5c–5g first item
-- [ ] Cache health parity for at least 60 seconds between refreshes. Serve the cached value and keep parity counting off the health request path.
+- [x] Cache health parity for at least 60 seconds between refreshes. Serve the cached value and keep parity counting off the health request path.
 
 5c. Watcher
-- [ ] Match ignore patterns on path components, reusing the logic in `engine._should_ignore_project_path`.
-- [ ] Add `.cache` to `ignore_patterns`.
-- [ ] Test: `bsbuilds/app.py` is watched; `.cache/x.json` and `node_modules/x.js` are not.
+- [x] Match ignore patterns on path components, reusing the project scanner rules.
+- [x] Add `.cache` to `ignore_patterns`.
+- [x] Test: `bsbuilds/app.py` is watched, and `.cache/x.json` and `node_modules/x.js` are ignored.
 
 5d. Coverage
 - [x] Get owner approval for the project list. Add fill-map, fill-map-hub, remote-play at `/home/bsdev/BS/remote-play/app`, battlesim, battleintel, bsbuilds, bslink, bsgazette, bsclaim, thevault and `/home/bsdev/BS/agent-bridge-II` under `TailAgent`. Remove ScraptRunBot and bsvmadminbot. Leave bschat out.
@@ -287,8 +287,9 @@ To do
 - [x] Archive `~/.config/knowledgeforge/config.yaml` with a dated suffix and link the old path to the repository config. `secrets.env` stays where it is.
 
 5f. Health
-- [ ] `/api/v1/health` reports: parity per collection, a vector self-test per collection, last successful ingest, search error rate over the last hour from the query log.
-- [ ] Feed a degraded result into the existing watchdog timer and its Telegram alert.
+- [x] `/api/v1/health` reports cached parity and vector self-tests by collection, including every stored project filter. It also reports the last successful ingest and the last hour of search errors.
+- [x] Prepare the watchdog post-check and the server-health check. Log degradation on state changes and at most hourly thereafter. Start an inactive API without restarting a running degraded API. There is no operational Telegram channel.
+- [ ] Deploy the watchdog post-check and external server-health change after GO. Demonstrate one degraded journal line and one external fail line on scratch, then recovery.
 
 5g. Records
 - [x] Add KnowledgeForge service rows to `/home/bsdev/AGENTS.md` and record M5a in `/home/bsdev/reports/agents-changelog.md`. Record later operational changes in the same files at their cutovers.

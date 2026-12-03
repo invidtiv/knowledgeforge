@@ -155,6 +155,37 @@ class VectorStore:
             logger.error(f"Failed to add to collection '{collection}': {e}")
             raise RuntimeError(f"Add operation failed for '{collection}': {e}") from e
 
+    def self_test(self, collection: str) -> dict[str, str]:
+        """Warm the index and check that every stored project filter can query it."""
+        col = self._get_collection(collection)
+        embedding = None
+        for record_id in sorted(self.collection_ids(collection)):
+            try:
+                sample = col.get(ids=[record_id], include=["embeddings"])["embeddings"]
+            except Exception:
+                # A metadata row can outlive its vector. Try a healthy sample so
+                # we can still identify all failing project filters below.
+                continue
+            if sample is not None and len(sample):
+                embedding = [float(value) for value in sample[0]]
+                break
+        if embedding is None:
+            raise RuntimeError("Vector self-test could not read an embedding")
+
+        def check(where=None):
+            result = col.query(query_embeddings=[embedding], where=where, n_results=1, include=[])
+            if not result["ids"] or not result["ids"][0]:
+                raise RuntimeError("Vector self-test returned no results")
+
+        check()
+        failures = {}
+        for project in self.collection_project_filters(collection):
+            try:
+                check({"project_norm": project})
+            except Exception as exc:
+                failures[project] = type(exc).__name__
+        return failures
+
     def query(
         self,
         collection: str,
@@ -380,6 +411,18 @@ class VectorStore:
             JOIN embeddings e ON e.segment_id = s.id
             WHERE c.name = ?
         """, (collection,))}
+
+    def collection_project_filters(self, collection: str) -> list[str]:
+        """Read distinct push-down filter values without querying vector segments."""
+        return [row[0] for row in self._metadata_inventory("""
+            SELECT DISTINCT m.string_value
+            FROM collections c
+            JOIN segments s ON s.collection = c.id AND s.scope = 'METADATA'
+            JOIN embeddings e ON e.segment_id = s.id
+            JOIN embedding_metadata m ON m.id = e.id
+            WHERE c.name = ? AND m.key = 'project_norm' AND trim(m.string_value) <> ''
+            ORDER BY m.string_value
+        """, (collection,))]
 
     def _project_metadata_rows(self, collection: str) -> tuple[tuple, list[tuple]]:
         fields = ("project_normalized", "project_name", "project", "frontmatter_project", "project_norm")

@@ -118,6 +118,21 @@ class QueryLog:
             ).fetchall()
         return [dict(row) | {key: json.loads(row[key]) for key in JSON_COLUMNS} for row in rows]
 
+    def error_rate_last_hour(self, now=None) -> dict:
+        if now is None:
+            now = datetime.now(timezone.utc)
+        cutoff = timestamp(now - timedelta(hours=1))
+        total = failed = 0
+        if self.path.is_file():
+            with self._connect() as db:
+                if db is not None:
+                    total, failed = db.execute(
+                        "SELECT COUNT(*), COUNT(CASE WHEN errors_json <> '[]' THEN 1 END) "
+                        "FROM search_events WHERE ts >= ?",
+                        (cutoff,),
+                    ).fetchone()
+        return {"searches": total, "failed": failed, "rate": failed / total if total else 0.0}
+
     def stats(self, days, now=None):
         cutoff = timestamp((now or datetime.now(timezone.utc)) - timedelta(days=days))
         events = self.events(since=cutoff)

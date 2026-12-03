@@ -5,7 +5,7 @@ import logging
 from ipaddress import ip_address
 from datetime import datetime, timezone
 from typing import Optional
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
+from knowledgeforge.interfaces.index_health import HEALTH_REFRESH_SECONDS, check_index_health
 from knowledgeforge.core.models import (
     SearchResponse,
     SearchSnippet,
@@ -225,14 +226,28 @@ class OB1ImportRequest(BaseModel):
     type_filter: str = ""
 
 
+async def _refresh_index_health(app: FastAPI, engine: KnowledgeForgeEngine):
+    while True:
+        await asyncio.sleep(HEALTH_REFRESH_SECONDS)
+        app.state.index_health = await run_in_threadpool(check_index_health, engine)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize engine on startup, cleanup on shutdown."""
+    """Warm the indexes before accepting calls, then sample health periodically."""
     logger.info("KnowledgeForge REST API starting...")
     app.state.write_lock = asyncio.Lock()
-    await run_in_threadpool(get_engine)
-    yield
-    logger.info("KnowledgeForge REST API shutting down...")
+    app.state.last_ingest_at = None
+    engine = await run_in_threadpool(get_engine)
+    app.state.index_health = await run_in_threadpool(check_index_health, engine)
+    health_refresh = asyncio.create_task(_refresh_index_health(app, engine))
+    try:
+        yield
+    finally:
+        health_refresh.cancel()
+        with suppress(asyncio.CancelledError):
+            await health_refresh
+        logger.info("KnowledgeForge REST API shutting down...")
 
 
 # Create FastAPI app
@@ -670,7 +685,7 @@ def delete_discovery(discovery_id: str):
 
 
 @app.post("/api/v1/ingest", response_model=IngestResult, dependencies=[Depends(_serialize_write)])
-def ingest(request: IngestRequest):
+def ingest(request: IngestRequest, http_request: Request):
     """
     Trigger ingestion of a file or directory.
 
@@ -690,13 +705,19 @@ def ingest(request: IngestRequest):
     import os
 
     if request.project_name and not request.path:
-        return engine.ingest_registered_project(request.project_name, request.full_reindex)
-
-    if os.path.isdir(request.path):
+        result = engine.ingest_registered_project(request.project_name, request.full_reindex)
+    elif os.path.isdir(request.path):
         name = request.project_name or os.path.basename(request.path)
-        return engine.ingest_project(request.path, name, request.full_reindex)
+        result = engine.ingest_project(request.path, name, request.full_reindex)
     else:
-        return engine.ingest_file(request.path, project_name=request.project_name)
+        result = engine.ingest_file(request.path, project_name=request.project_name)
+    return _record_successful_ingest(http_request, result)
+
+
+def _record_successful_ingest(request: Request, result: IngestResult) -> IngestResult:
+    if result.chunks_created and not result.errors:
+        request.app.state.last_ingest_at = datetime.now(timezone.utc)
+    return result
 
 
 @app.get("/api/v1/projects")
@@ -789,19 +810,16 @@ def get_stats():
 
 @app.get("/health")
 @app.get("/api/v1/health")
-def health():
-    """Report process health and index drift without loading vector segments."""
-    uptime = time.time() - _start_time
-    try:
-        parity = get_engine().get_index_parity()
-        degraded = any(details["drift_fraction"] > 0.01 for details in parity.values())
-    except Exception as exc:
-        logger.warning("Index health check failed: %s", exc)
-        degraded = True
-    return {
-        "status": "degraded" if degraded else "ok",
-        "uptime_seconds": round(uptime, 2),
-    }
+async def health(request: Request):
+    """Serve the most recent parity and vector self-test snapshot."""
+    state = request.app.state
+    health = state.index_health.copy()
+    last_ingest = state.last_ingest_at
+    if last_ingest and (health["last_successful_ingest_at"] is None
+                        or last_ingest > health["last_successful_ingest_at"]):
+        health["last_successful_ingest_at"] = last_ingest
+    health["uptime_seconds"] = round(time.time() - _start_time, 2)
+    return health
 
 
 @app.delete("/api/v1/documents", dependencies=[Depends(_serialize_write)])
@@ -866,7 +884,7 @@ def search_conversations(request: ConversationSearchRequest, http_request: Reque
 
 
 @app.post("/api/v1/conversations/sync", response_model=IngestResult, dependencies=[Depends(_serialize_write)])
-def sync_conversations():
+def sync_conversations(http_request: Request):
     """
     Trigger manual sync and indexing of conversation files.
 
@@ -874,7 +892,7 @@ def sync_conversations():
     files and indexes them into the conversations collection.
     """
     engine = get_engine()
-    return engine.ingest_conversations()
+    return _record_successful_ingest(http_request, engine.ingest_conversations())
 
 
 @app.get("/api/v1/conversations/stats")

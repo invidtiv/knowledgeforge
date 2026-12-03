@@ -357,3 +357,26 @@ REST API or other embedded MCP processes.
 On the frozen corpus the API sustained roughly three searches per second
 across four MCP sessions. Concurrent requests avoid blocking behind a
 single slow tool, while CPU contention still raises per-call latency.
+
+## Cached index health and API watchdog
+
+The API warms enabled vector collections before accepting requests. It
+runs a query using a stored embedding and checks every distinct stored
+`project_norm` filter. Empty and keyword-only collections are reported
+without opening a vector segment. The snapshot refreshes after a
+60-second interval and lists the collection and project filters that
+failed. Health requests read that snapshot without acquiring the
+keyword-index lock. The last-hour error rate counts searches with at
+least one failed leg, including recovered fallback errors.
+
+When deployed, the watchdog's post-check starts an inactive API and
+records an unavailable or degraded health result in its journal.
+A running degraded API stays up. The same condition logs once, then
+at most hourly. Recovery writes one journal line. This uses the
+journal and the server-health report.
+
+Install the tracked `systemd/knowledgeforge-mcp-watchdog.service.d/10-api-health.conf`
+after approval. Back up `/home/bsdev/server-health/health-check.sh` with
+a dated suffix before adding MCP and the KnowledgeForge health check.
+The existing iptables chain check stays pending owner review. The
+noninteractive check requires sudo authorization.
