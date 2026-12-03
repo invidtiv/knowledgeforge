@@ -497,3 +497,29 @@ floor leaves slots empty. The fixed-slot measure remains alongside it.
 | M2 | 57/105 (0.543) | 57/105 (0.543) |
 | M3 revision 1 | 86/105 (0.819) | 86/105 (0.819) |
 | M3 revision 2 | 83/101 (0.822) | 83/105 (0.790) |
+
+### M3 deployed (2026-12-03)
+
+Main fast-forwarded to `e428472`, with rollback tag
+`pre-search-quality-m3` at `59c696b`. The 939 MiB
+`~/.local/share/knowledgeforge/backups/20261203-pre-m3-normalize/`
+backup contains Chroma and the keyword backup made through SQLite's backup
+API. The 38-file manifest verified and the immutable keyword integrity
+check passed. Metadata-only updates covered 35,148 entries (8,052 code,
+24,446 conversations, 561 discoveries with project metadata, six facts,
+three runbooks and 2,080 cards). The post-migration normalization and
+parity dry runs were both zero.
+
+The stop-to-verified interval was 82.8 s. REST health and all seven
+collection parity checks passed. REST returned a remote-play discovery at
+rank 1 for the TURN query, a FillMap identifier holder in the top three,
+and three project-filtered SentryOG code results. Both no-answer probes
+returned zero at low confidence. MCP returned its existing list with
+three snippets. REST, MCP and watcher journals contained no tracebacks
+or search warnings.
+
+The initial live sample was six probes, two intentionally empty, zero
+failed legs or collections, engine p50/p90 1.036/2.944 s and embedding
+p50/p90 0.485/0.743 s. Use the private timestamp file `m3-real-since` to
+exclude this probe window from the M4 live result-count and zero-result
+watch.
