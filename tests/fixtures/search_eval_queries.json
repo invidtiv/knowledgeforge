@@ -382,7 +382,8 @@
   {
     "query": "Supabase Admin deploy requires Docker image rebuild and recreate",
     "project": "supabase-admin",
-    "source_date": null
+    "source_date": null,
+    "sentinel": "keyword_only_until_vector_repair"
   },
   {
     "query": "Agent status endpoint is a global singleton",
