@@ -131,6 +131,8 @@ keyword_only_collections:
 
 # Ignore patterns
 ignore_patterns:
+  - .claude
+  - .agents
   - .cache
   - node_modules
   - .git

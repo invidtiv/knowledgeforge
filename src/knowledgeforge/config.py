@@ -175,12 +175,12 @@ class KnowledgeForgeConfig(BaseSettings):
         ".yaml", ".yml", ".toml", ".json", ".sql"
     ])
     code_test_patterns: list[str] = Field(default_factory=lambda: [
-        "tests", "test", "__tests__", "test_*.py", "*_test.py", "conftest.py",
+        "tests", "test", "__tests__", "test_*.py", "test-*.py", "*_test.py", "conftest.py", "test_*.js", "test_*.ts",
         "*.test.js", "*.test.jsx", "*.test.ts", "*.test.tsx",
         "*.spec.js", "*.spec.jsx", "*.spec.ts", "*.spec.tsx", "*_test.go",
     ])
     ignore_patterns: list[str] = Field(default_factory=lambda: [
-        "node_modules", ".git", "__pycache__", ".obsidian",
+        "node_modules", ".git", "__pycache__", ".obsidian", ".claude", ".agents",
         "venv", ".venv", "dist", "build", ".next", ".trash", ".cache"
     ])
     project_ingest_overrides: dict[str, ProjectIngestOverride] = Field(default_factory=dict)
