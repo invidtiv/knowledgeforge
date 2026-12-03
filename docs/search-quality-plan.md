@@ -259,11 +259,11 @@ Root cause
 To do
 
 5a. Single owner
-- [ ] Stopgap today: restart `knowledgeforge-mcp.service`; confirm a code search returns vector hits.
+- [x] Restart `knowledgeforge-mcp.service` at cutover and confirm a code search returns vector hits.
 - [x] Parity table: each of the 22 MCP tools against a REST route; add the missing routes (at least project context).
 - [x] Add a thin REST client with the method names `mcp_server.py` uses. `get_engine()` defaults to the API at loopback and honors `KNOWLEDGEFORGE_API_URL`.
 - [x] Prepare the tracked MCP service drop-in and `.mcp.json` with `KNOWLEDGEFORGE_API_URL=http://127.0.0.1:8742`. Keep the in-process engine behind explicit `KNOWLEDGEFORGE_MCP_BACKEND=engine`.
-- [ ] Install the MCP service drop-in and deploy `.mcp.json` after GO.
+- [x] Install the MCP service drop-in and deploy `.mcp.json` after GO.
 - [x] CLI commands that open the engine print a warning when the API is running; document "stop services first" for the maintenance scripts in `scripts/`.
 
 5b. Rebuild the code index
@@ -284,14 +284,14 @@ To do
 
 5e. One config
 - [x] Point the worktree `.mcp.json` at the API and the repository `config.yaml`.
-- [ ] Archive `~/.config/knowledgeforge/config.yaml` with a dated suffix after deploying 5a. `secrets.env` stays where it is.
+- [x] Archive `~/.config/knowledgeforge/config.yaml` with a dated suffix and link the old path to the repository config. `secrets.env` stays where it is.
 
 5f. Health
 - [ ] `/api/v1/health` reports: parity per collection, a vector self-test per collection, last successful ingest, search error rate over the last hour from the query log.
 - [ ] Feed a degraded result into the existing watchdog timer and its Telegram alert.
 
 5g. Records
-- [ ] Update `/home/bsdev/AGENTS.md` for the service changes and add a dated entry at the top of `/home/bsdev/reports/agents-changelog.md` (what changed, backup path, evidence).
+- [x] Add KnowledgeForge service rows to `/home/bsdev/AGENTS.md` and record M5a in `/home/bsdev/reports/agents-changelog.md`. Record later operational changes in the same files at their cutovers.
 
 Acceptance criteria
 - `lsof` shows `chroma.sqlite3` open in exactly one long-running process.

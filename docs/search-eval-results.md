@@ -863,3 +863,39 @@ timing and produces `m5a-rev3-hop.stdout`, `m5a-rev3-services.log` and
 `m5a-rev3-hop.json` in the audit directory. Run the separate synthetic
 probe with `"$python" "$audit/m5a-rev3-mcp-blocking-probe.py"`.
 No live changes were made.
+
+### M5a/5e deployed (2026-12-03)
+
+Live `master` fast-forwarded to `fc80adf`. Changes after the reviewed
+`34dad97` were documentation only. The rollback tag
+`pre-search-quality-m5a` points to `f451d00`. The two restarts took
+3 s each through API health and MCP listener readiness. The watchdog
+timer was paused and restored. The gateway, watcher, station kit and
+ingest timer continued running.
+
+Installed the MCP systemd drop-in for the loopback API URL and the
+repository config. The old user config is now a symlink to the
+repository config. The retained copy is
+`~/.config/knowledgeforge/config.yaml.bak-20261203-pre-m5a`.
+No index migration ran. The disabled, inactive MCP Tailscale service
+is a candidate for owner removal.
+
+API PID 3051569 held all three stores. MCP HTTP PID 3052106 and the
+repo-configured stdio test process held none. Both transports returned
+the search object. The HTTP tool stored a marked test discovery.
+Its unique token was immediately searchable. Deleting its ID removed
+it from both stores, and health and all seven parities passed. A
+SentryOG code search returned three code vector hits with similarities
+0.573, 0.503 and 0.515. The next watcher ingest completed at
+17:10:37.149 CET. The new API and MCP processes logged no errors or
+tracebacks. The outgoing MCP process logged six ASGI incomplete
+response messages during shutdown.
+
+The seven-day vector-error watch starts at 2026-12-03 16:09:31 UTC.
+The six cutover probes (IDs 24–29) include four `mcp-http`, one
+`mcp-stdio` and one `rest`. One extra probe used the unsupported
+`code` collection spelling and was empty. There were no failed
+legs. Engine p50/p90 was 2.269/14.444 s, and embedding p50/p90 was
+0.573/0.750 s. The remaining nonempty searches after the first had
+engine p50/p90 1.049/4.224 s. The cutover probe window and the
+planner's post-deploy soak are excluded from the real-agent watch.
