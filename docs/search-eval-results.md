@@ -935,3 +935,53 @@ failing card filters. Two of the six records moved by the proposed
 fill-map aliases already lacked embeddings. This accounts for the
 post-migration failure with a single store owner and leaves M4b held
 until data repair and replay.
+
+### M3 hotfix deployed (2026-12-03)
+
+Live `master` fast-forwarded to `72a51b1`. Rollback tag
+`pre-search-quality-hotfix-m3` points to `fc80adf`. The API reached
+healthy in eight seconds, with the watchdog paused and restored.
+MCP stayed running. API PID 3204665 remained the sole store holder.
+A WellnessReachAI memory-card search returned six vector-backed hits
+and logged the recovered vector error in REST query-log row 295
+(4.432 s search, 0.955 s embedding). No data migration ran.
+
+For the real-agent watch, exclude the M5a review soak at 16:12–16:15
+UTC, live vector diagnostics at IDs 104–293, and hotfix verifier
+searches at IDs 295–476. Pre-cutover row 23 records a genuine
+memory-card vector failure. After the hotfix, the independent probe
+saw the fallback only on the ten known memory-card project filters.
+
+### M3 memory-card repair trial
+
+Embedding gets in Chroma 1.4.1 confirmed 63 missing vectors among
+2,068 memory cards. Every code (8,026), conversation (24,446),
+discovery (560), fact (6) and runbook (3) vector was fetchable.
+Project overviews were empty. Every affected card had an intact
+stored document, a registry row with matching project, body and status,
+and a search-eligible status.
+
+The trial re-embedded the 63 stored documents, exactly byte-equal to
+their registry cards' `to_embedding_text()` output. It used the
+application's existing credential loader and configured OpenRouter
+`openai/text-embedding-3-small` document embedder in four batches.
+The cached vectors and the source-text fingerprint remain in the
+private audit directory. The 43,586 characters cost less than one
+cent at OpenRouter's listed $0.02 per million input tokens.
+
+A whole upsert with the same IDs, documents and metadata repaired
+all 63 vectors. A fresh Chroma client fetched every vector and queried
+all 90 card project filters without an error, up from 80 of 90.
+The Supabase Admin sentinel returned one result with cosine 0.763 and
+no fallback marker. The registry and keyword index needed no changes.
+The only ranked-list change in the original 70 was query 68:
+repaired card `memory_mem_02c85d0bd245627007506da1` entered at rank 3.
+Returned/fixed on-topic shares changed from 0.822/0.790 to
+0.812/0.781. Identifier recall, fact/runbook placement, gold metrics,
+trimmed queries and returned slot count all matched M4. The snapshot
+manifest verified all 39 files.
+
+The private audit directory contains `m4b-repair-trial.py`, the before
+and after inventories, `m4b-repair-text-proof.json`,
+`m4b-repair-after.json`, `m4b-repaired-ranked.json` and
+`m4b-repair-ranking-diff.json`. The live repair remains held.
