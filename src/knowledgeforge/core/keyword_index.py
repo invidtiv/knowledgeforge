@@ -206,7 +206,7 @@ class KeywordIndex:
             )
         return results
 
-    def informative_term_weights(self, query_terms: set[str], max_df_fraction: float) -> tuple[dict[str, float], float]:
+    def informative_term_weights(self, query_terms: set[str], max_df_fraction: float, max_df_count: int = 470) -> tuple[dict[str, float], float]:
         """Return rare-term weights and the IDF mass of the full query."""
         if not query_terms:
             return {}, 0.0
@@ -225,7 +225,7 @@ class KeywordIndex:
                 occurrences = dict(self._conn.execute(
                     f"SELECT term, doc FROM temp.keyword_vocabulary WHERE term IN ({placeholders})", words
                 ).fetchall())
-            max_count = max(8, total * max_df_fraction)
+            max_count = min(max_df_count, max(8, total * max_df_fraction))
             weights = {}
             total_idf = 0.0
             for term, parts in tokenized.items():

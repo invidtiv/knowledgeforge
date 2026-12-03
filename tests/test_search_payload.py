@@ -355,11 +355,17 @@ def test_mcp_tool_definitions_match_pre_threading_wire_schema():
     ]
     description = next(tool for tool in definitions if tool["name"] == "search_knowledge")
     code_rule = (
-        '    Default searches show stored notes first, then up to two source-code matches\n'
-        '    when enough notes qualify, and collections="codebase" requests code only.\n\n'
+        '    Default searches rank stored notes first and use source code to fill remaining\n'
+        '    slots. Pass collections="codebase" for code only.\n\n'
     )
     assert code_rule in description["description"]
     description["description"] = description["description"].replace(code_rule, "", 1)
+    description["description"] = description["description"].replace(
+        "reflects adequate term coverage or a qualifying cosine with an informative\n"
+        "    term match. Low reflects limited evidence. Low with no results means the search completed",
+        "reflects adequate evidence from one of those signals. Low reflects\n"
+        "    limited evidence. Low with no results means the search completed",
+    )
     wire = json.dumps(definitions, ensure_ascii=False, separators=(",", ":")).encode()
     # Captured at 87660cf. The code-selection documentation is the intentional delta.
     assert hashlib.sha256(wire).hexdigest() == "fe1a3fd10784264c344dd241ec28863ba24527b2199f9e5da012af8c58fd2d3a"
@@ -407,11 +413,11 @@ def test_mcp_dispatch_bounds_calls_and_serializes_embedded_engine(engine, monkey
         assert 1 < max_active <= MCP_API_CONCURRENCY
 
 
-def test_default_code_limit_puts_notes_first_and_fills_empty_slots(engine):
+def test_default_puts_all_eligible_notes_first_and_fills_empty_slots(engine):
     hits = [{"collection": label, "id": index} for index, label in enumerate(
         ["codebase", "discoveries", "codebase", "codebase", "memory_cards", "codebase", "discoveries"]
     )]
-    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [1, 4, 0, 2]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [1, 4, 6, 0]
     assert [r["id"] for r in engine._select_default_search_hits(hits, 6)] == [1, 4, 6, 0, 2, 3]
 
 
@@ -428,8 +434,40 @@ def test_search_knowledge_only_caps_implicit_collections(engine, monkeypatch):
         for index in range(4)
     ]
 
-    monkeypatch.setattr(engine, "_collapse_search_hits", lambda *_: codes + notes)
+    def search_global(query, filters, limit, **kwargs):
+        return [hit for hit in codes + notes if hit["collection"] in filters][:limit]
+
+    monkeypatch.setattr(engine.keyword_index, "search_global", search_global)
+    monkeypatch.setattr("knowledgeforge.core.engine.fuse", lambda _, hits, params: hits)
+    monkeypatch.setattr(engine, "_collapse_search_hits", lambda hits, _: hits)
     implicit = engine.search_knowledge("needle")
     explicit = engine.search_knowledge("needle", collections=["codebase", "discoveries"])
     assert [row.collection for row in implicit.results] == ["discoveries"] * 4 + ["codebase"] * 2
     assert [row.collection for row in explicit.results] == ["codebase"] * 4 + ["discoveries"] * 2
+
+
+def test_default_notes_get_the_same_candidates_and_order_as_explicit_notes(engine, monkeypatch):
+    cfg = engine.config
+    cfg.search_keyword_candidates = 1
+    calls = []
+
+    def search_global(query, filters, limit, **kwargs):
+        calls.append(set(filters))
+        candidates = [
+            {"collection": cfg.code_collection, "chunk_id": "code", "content": "needle",
+             "metadata": {}},
+            {"collection": cfg.discoveries_collection, "chunk_id": "note", "content": "needle",
+             "metadata": {}},
+        ]
+        return [hit for hit in candidates if hit["collection"] in filters][:limit]
+
+    monkeypatch.setattr(engine.keyword_index, "search_global", search_global)
+    monkeypatch.setattr("knowledgeforge.core.engine.fuse", lambda _, hits, params: [
+        {**hit, "score": 1.0, "matched_terms": ["needle"]} for hit in hits
+    ])
+    default = engine.search("needle", max_results=1, include_conversations=False)
+    notes = next(group for group in calls if cfg.discoveries_collection in group)
+    explicit = engine.search("needle", max_results=1, collections=list(notes))
+    assert [(hit.collection, hit.chunk_id) for hit in default.results] == [
+        (hit.collection, hit.chunk_id) for hit in explicit.results
+    ] == [(cfg.discoveries_collection, "note")]

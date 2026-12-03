@@ -79,6 +79,8 @@ def test_common_overlap_does_not_rescue_weak_hit(tmp_path):
     weights, query_idf = index.informative_term_weights({"coturn", "nginx", "route", "tables"}, 0.02)
     assert weights.keys() == {"coturn", "nginx"}
     assert query_idf > sum(weights.values())
+    capped, _ = index.informative_term_weights({"coturn", "route"}, 1.0, max_df_count=5)
+    assert capped.keys() == {"coturn"}
     params = RankingParameters("coturn nginx route tables", 60, 0.45, 0.55, 0.5, weights, query_idf, 0.55)
     common = {"collection": "facts", "chunk_id": "0", "content": "route tables",
               "trust": 1.0, "bm25": -2.0}

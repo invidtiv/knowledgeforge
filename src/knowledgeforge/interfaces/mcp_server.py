@@ -90,15 +90,15 @@ def search_knowledge(
     project overviews, and source code from configured projects. Documents
     are currently excluded.
 
-    Default searches show stored notes first, then up to two source-code matches
-    when enough notes qualify, and collections="codebase" requests code only.
+    Default searches rank stored notes first and use source code to fill remaining
+    slots. Pass collections="codebase" for code only.
 
     Pass project when you know which system the question concerns. An
     unknown project returns an empty result list with nearby project names.
 
     High confidence reflects strong cosine and term evidence. Medium
-    reflects adequate evidence from one of those signals. Low reflects
-    limited evidence. Low with no results means the search completed
+    reflects adequate term coverage or a qualifying cosine with an informative
+    term match. Low reflects limited evidence. Low with no results means the search completed
     without finding relevant stored content. Similarity and matched_terms
     show the evidence. Score orders the results. When truncated is true,
     open ref with get_knowledge_context for the complete note or range.

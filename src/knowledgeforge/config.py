@@ -116,6 +116,7 @@ class KnowledgeForgeConfig(BaseSettings):
     search_keyword_candidates: int = Field(default=40, ge=1)
     search_min_cosine: float = Field(default=0.50, ge=-1, le=1)
     search_rescue_max_df_fraction: float = Field(default=0.01, gt=0, le=1)
+    search_rescue_max_df_count: int = Field(default=470, ge=1)
     search_rescue_min_idf_share: float = Field(default=0.25, gt=0, le=1)
     search_high_cosine: float = Field(default=0.65, ge=-1, le=1)
     search_high_term_coverage: float = Field(default=0.6, ge=0, le=1)
@@ -138,7 +139,7 @@ class KnowledgeForgeConfig(BaseSettings):
     # Server
     rest_host: str = "127.0.0.1"
     rest_port: int = 8742
-    health_parity_refresh_seconds: int = Field(default=60, ge=1)
+    health_parity_refresh_seconds: int = Field(default=300, ge=1)
     health_vector_refresh_seconds: int = Field(default=3600, ge=1)
     mcp_transport: str = "stdio"
 

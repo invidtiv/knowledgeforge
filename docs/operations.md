@@ -258,11 +258,12 @@ existing project column in SQL.
 The lexical relevance fallback uses document frequencies from FTS5. For a
 low-cosine or keyword-only hit, matched rare terms must contribute at least 25% of
 the full query’s IDF mass to qualify for ranking. The rarity limit is 1% of indexed
-documents with an eight-document minimum for small indexes. Common and unseen query
+documents with an eight-document minimum for small indexes and a default
+ceiling of 470 documents (`search_rescue_max_df_count`). Common and unseen query
 terms count toward the denominator. Identifiers split by the FTS tokenizer
 use exact phrase document frequency. This uses a connection-local FTS
 vocabulary and does not require an index migration. The rarity threshold moves with
-the number of indexed rows. Re-run the no-answer set after a large index
+the number of indexed rows up to that ceiling. Re-run the no-answer set after a large index
 change and recalibrate with `scripts/search_eval/floor_eval.py --calibrate`
 if the no-answer gate fails.
 
@@ -368,7 +369,7 @@ in the background. Health remains `warming` until the first sample
 completes. The warm-up uses stored embeddings and checks every
 distinct `project_norm` filter. Empty and keyword-only collections
 are reported without opening a vector segment. Parity and last-hour
-telemetry refresh every 60 seconds by default
+telemetry refresh every five minutes by default
 (`health_parity_refresh_seconds`). Full filter checks run at startup
 and then hourly by default (`health_vector_refresh_seconds`). A warm
 pass on the current index takes about 17 seconds and will grow with

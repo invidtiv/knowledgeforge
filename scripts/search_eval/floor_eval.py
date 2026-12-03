@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import mean
 
 from corpus import CORPUS, LIVE, verify
-from run_eval import FIXTURES, config_for, data_path
+from run_eval import FIXTURES, assert_default_notes, config_for, data_path
 
 
 def probe(engine, indexed, cache, replay=None, *, default_collections=False):
@@ -32,12 +32,13 @@ def probe(engine, indexed, cache, replay=None, *, default_collections=False):
         return leg((query, project, kwargs["collection"]), original[0], *args, **kwargs)
 
     def keyword(*args, **kwargs):
-        return leg((query, project, None), original[1], *args, **kwargs)
+        return leg((query, project, tuple(args[1])), original[1], *args, **kwargs)
 
     def collect(hits, threshold):
-        ranked[:] = [(hit["collection"], hit["chunk_id"]) for hit in hits]
+        ranked.extend((hit["collection"], hit["chunk_id"]) for hit in hits)
         return original[2](hits, threshold)
 
+    embed = engine.embedder.embed_query
     engine.embedder.embed_query = cache.__getitem__
     engine.store.query = vector
     engine.keyword_index.search_global = keyword
@@ -57,8 +58,11 @@ def probe(engine, indexed, cache, replay=None, *, default_collections=False):
                                   "matched_terms": note.matched_terms, "text": note.content}
                                  for note in result.results
                              ]))
+            if default_collections:
+                assert_default_notes(engine, result, collections, query=query, project=project)
     finally:
         engine.store.query, engine.keyword_index.search_global, engine._collapse_search_hits = original
+        engine.embedder.embed_query = embed
     return rows
 
 

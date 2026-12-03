@@ -369,6 +369,16 @@
         "reason": "Mid-method fragment of the same hold-and-wait path; on the subject, partial.",
         "judged_by": "planner",
         "judged_at": "M5b/5d rev 2"
+      },
+      {
+        "key": [
+          "memory_cards",
+          "memory_mem_80078d713d95f371d77b993a"
+        ],
+        "grade": 1,
+        "reason": "Dispatch hold reason result_pending; same dispatch and assignment subject, not the lease or self-fence behaviour.",
+        "judged_by": "planner",
+        "judged_at": "M5h"
       }
     ]
   },
@@ -1205,6 +1215,16 @@
         "reason": "Pushes local calibrations to Supabase; adjacent to device-type sync, a different sync path.",
         "judged_by": "planner",
         "judged_at": "M5b/5d rev 2"
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_82265701-83ba-4835-95d0-32fea5bb7141"
+        ],
+        "grade": 1,
+        "reason": "Explains what the device-type startup pull does to local actions (replaces them); a consequence of the sync, not its schedule or push/pull design.",
+        "judged_by": "planner",
+        "judged_at": "M5h"
       }
     ]
   },
@@ -1814,6 +1834,26 @@
         "reason": "Describes SSH tunnels for KnowledgeForge rather than configuring or deploying the remote-play agent.",
         "grade": 0,
         "judged_by": "planner"
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_506c6faa-6d00-44b1-8c8f-659b771d86aa"
+        ],
+        "grade": 2,
+        "reason": "Gives the SSH user for bs-amd-test, the agent config path and what was changed there; answers the access and config part of the question.",
+        "judged_by": "planner",
+        "judged_at": "M5h"
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_82bcc9d3-9ffd-47f0-921e-8eae7ca26539"
+        ],
+        "grade": 1,
+        "reason": "Agent config and how to restart the agent over SSH on a different host (big-pengu); same procedure, other machine.",
+        "judged_by": "planner",
+        "judged_at": "M5h"
       }
     ]
   }

@@ -1782,3 +1782,53 @@ Health under load was 71 ms median and 194 ms maximum.
 Raw evidence, all four no-answer result texts with matched terms,
 and the unjudged top-three results are in
 `~/.local/share/knowledgeforge-search-eval-20261203/m5h-*.json`.
+
+### M5h rev 2
+
+**Live deployment held.** Default search retrieves separate keyword
+candidate lists and fuses notes and code independently. Explicit
+collection searches still fuse the requested collections together.
+Default and explicit note searches returned identical note IDs in
+identical order on all 78 fixture queries and all 20 no-answer probes.
+A full note list uses all available slots. Reserving a code slot in
+that case would violate the equality check.
+
+With the M5h planner labels applied, including the newly positive
+fixture 68, the archived pre-rebuild replay and rev 2 compare as
+follows. The pre-rebuild column re-scores the saved note results.
+
+| Note-only measure | Pre-rebuild | M5h rev 2 |
+| --- | ---: | ---: |
+| MRR@6 | 0.9615 | 0.9615 |
+| Recall@3 | 0.8846 | 0.8333 |
+| Recall@6 | 0.9679 | 0.9679 |
+| nDCG@6 | 0.9071 | 0.9022 |
+
+On the prior 25-positive cohort using the current labels and note-only
+ranks, recall@3 is 0.8800 versus 0.8267. The earlier 0.867 reference
+used the mixed result order. Fixture 35 still has its second answering
+discovery at rank 4. Separate candidate budgets prevent competition
+for retrieval slots. SQLite BM25 corpus statistics and the floor's
+term frequencies still come from the shared keyword index.
+
+All 50 grade-2 labels survived the floor. All ten symbols ranked first
+in code-only mode and nine appeared in default mode. The fill-map
+allocator probe filled all six default positions with eligible notes
+and therefore had no code slot. Default ranks in probe order were
+2, absent, 2, 1, 1, 1, 1, 2, 1 and 1.
+
+Seventeen no-answer queries were empty. The mean was 0.15, the maximum
+was one, and all 20 had low confidence. SwiftUI matched a Kotlin
+navigation chunk just above the cosine floor without informative
+term evidence. Unity returned a battlesim chunk on `effect` and
+`graph`. Stripe returned a fill-map discovery on `webhook`.
+Across the 78 fixture queries, confidence fell from high to medium
+for fixtures 2, 3, 4, 10 and 63 and from medium to low for 21 and 42.
+
+The code segment remains 318,548,940 bytes, 10,048 bytes per vector,
+within the revised 393,104,800-byte ceiling. With five-minute parity
+sampling and hourly vector checks, the prior scratch timings imply
+0.60% sampler duty. Default replay latency was 0.606 s median and
+1.034 s p90, versus 0.501 s and 0.785 s for rev 1 in the prior replay.
+All 152 tests passed. No weights or floor share were changed. Evidence
+is in `~/.local/share/knowledgeforge-search-eval-20261203/m5h-rev2-*`.
