@@ -580,3 +580,28 @@ audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
 "$python" scripts/search_eval/run_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m4-ranked.json"
 "$python" "$audit/m4-payload-eval.py"
 ```
+
+### M4 deployed (2026-12-03)
+
+Main fast-forwarded to `f451d00`, with rollback tag
+`pre-search-quality-m4` at `e428472`. The final four payload changes
+add truncation flags, optional context start lines, fuller tool schemas,
+and three-decimal cosine values. The test suite passed 107 tests. The
+70-query FastMCP payload replay retained 400 results with 10,294 median
+and 13,999 maximum text characters, and all 20 no-answer probes remained
+empty and low confidence.
+
+No data migration ran, no new backup was required, and the approved
+deployment left project aliases empty. The watchdog timer was paused and
+restored around the API and MCP restart. Pause through verification took
+17.7 s. Health and all seven parity checks passed. MCP returned an ordered
+object with truncation flags, and a discovery ref fetched a complete
+2,039-character note without a start line. REST returned its list.
+Unknown-project and no-answer notes appeared. The MCP context fetch was
+recorded in `context_fetches`.
+
+The four live smoke searches included two intentionally empty probes.
+The API and MCP journals had no tracebacks or search warnings. Engine
+p50/p90 was 1.023/7.407 s with embedding at 0.446/0.620 s and zero failed
+legs. There were no eligible real-agent queries after excluding the
+known deployment and reviewer probes.
