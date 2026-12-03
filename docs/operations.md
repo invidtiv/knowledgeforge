@@ -380,3 +380,22 @@ after approval. Back up `/home/bsdev/server-health/health-check.sh` with
 a dated suffix before adding MCP and the KnowledgeForge health check.
 The existing iptables chain check stays pending owner review. The
 noninteractive check requires sudo authorization.
+
+## Offline vector integrity and repair
+
+`knowledgeforge index check-vectors` checks whether every persisted
+ID has a fetchable embedding. Quiesce the API and other vector owners
+first. `knowledgeforge index repair-vectors` previews missing IDs and
+stored document hashes. After a verified Chroma backup and migration
+approval, `--apply` embeds the stored documents with the configured
+provider, upserts complete records under their existing IDs, and
+re-fetches repaired IDs. Run `check-vectors` again before starting the
+API. The commands leave the keyword index and memory registry alone.
+
+The application sends metadata and its embedding together on a new
+Chroma write. A provider failure can leave a registry-only memory
+card because the registry is written first, but it does not itself
+create a Chroma metadata-only row. Partial persistence inside Chroma
+cannot be ruled out. The affected May import dates do not prove the
+mechanism. The on-demand inventory and periodic project-filter
+self-tests detect the problem if it recurs.
