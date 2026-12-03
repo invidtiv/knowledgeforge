@@ -982,3 +982,32 @@ The planner judged both newly visible fixture-16 cards grade 1. With
 those judgments applied to both frozen outputs, graded nDCG@6 is
 0.882946 before migration and 0.888879 after. Grade-2 MRR and recall
 remain identical. The alias migration was approved on that basis.
+
+### M4b deployed (2026-12-03)
+
+Live `master` fast-forwarded to `d399b3b`. Rollback tag
+`pre-search-quality-m4b` points to `09944d8`. The API reached readiness
+59 seconds after the migration window began. MCP stayed running.
+The watcher and both timers were paused and restored.
+
+The Chroma copy and SQLite backup API copies of the keyword index
+and registry are under
+`~/.local/share/knowledgeforge/backups/20261203-pre-alias-migration/`.
+The SHA-256 manifest verified and both SQLite integrity checks passed.
+Dry run and apply counted 494 registry rows, 5,019 vectors and
+5,784 keyword rows. A repeat dry run and reconcile inspection returned
+zero throughout. Vector inventory was clean both before and after.
+
+All 223 live project-filter probes (rows 1591–1813) completed without
+vector errors or fallback. All five former spellings returned the
+same ordered refs as their canonical names, with similarities.
+The project inventory showed 154 spellings and no residual approved
+alias spellings. An MCP test discovery submitted under `tailagent`
+was stored under `TailAgent`, found by its unique token, then rejected
+and absent from both stores. Health and parity remained OK.
+
+The verifier correlates numbered query probes to their collections
+because the log redacts some workspace strings. Exclude preflight
+rows 1089–1590 and deployment probes 1591–1824 from the real-agent
+watch. The journals for the new service window were clean. Backup
+and verification details are in the private `m4b-live-deploy.log`.
