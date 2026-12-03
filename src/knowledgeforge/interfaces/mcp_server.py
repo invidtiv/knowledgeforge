@@ -35,7 +35,9 @@ def _fit_search_payload(payload: SearchKnowledgeResponse, limit: int = 14_000) -
         excess = len(payload.model_dump_json(indent=2)) - limit
         if excess <= 0:
             break
-        hit.text_preview = hit.text_preview[:max(0, len(hit.text_preview) - excess)]
+        if hit.text_preview:
+            hit.text_preview = hit.text_preview[:max(0, len(hit.text_preview) - excess)]
+            hit.truncated = True
     while payload.results and len(payload.model_dump_json(indent=2)) > limit:
         payload.results.pop()
     return payload
@@ -52,23 +54,31 @@ def search_knowledge(
     min_score_threshold: float = 0.35,
     n_results: int = 0,
 ) -> SearchKnowledgeResponse:
-    """Search indexed documents, code, agent discoveries and curated memory.
+    """Search curated memory cards, agent discoveries, facts, runbooks,
+    project overviews, and source code from configured projects. Documents
+    are currently excluded.
 
-    Pass project when the system is known. Confidence and note describe the
-    response. Results give title, project, collection, date, status, cosine
-    similarity, matched terms and a reference for get_knowledge_context.
-    Notes include up to 2,000 characters; file snippets include up to 700.
-    The rank-fusion score controls ordering.
+    Pass project when you know which system the question concerns. An
+    unknown project returns an empty result list with nearby project names.
+
+    High confidence reflects strong cosine and term evidence. Medium
+    reflects adequate evidence from one of those signals. Low reflects
+    limited evidence. Low with no results means the search completed
+    without finding relevant stored content. Similarity and matched_terms
+    show the evidence. Score orders the results. When truncated is true,
+    open ref with get_knowledge_context for the complete note or range.
 
     Args:
-        query: Search query text
-        project: Filter by project name (optional)
-        collections: Comma-separated collection names to search: docs,code,discoveries (optional, default: all)
-        tags: Comma-separated tags to filter by (optional, Obsidian docs only)
-        language: Programming language filter (optional, code only)
-        max_results: Number of snippets to return (default: 6)
-        min_score_threshold: Minimum rank-fusion score (default: 0.35)
-        n_results: Backward-compatible alias for max_results
+        query: Search text.
+        project: Optional project name.
+        collections: Comma-separated memory_cards, discoveries, facts,
+            runbooks, project_overviews, codebase, or conversations.
+            Omit for the default collections, which exclude conversations.
+        tags: Optional comma-separated tags.
+        language: Optional code language.
+        max_results: Maximum result count (default 6).
+        min_score_threshold: Minimum rank-fusion score (default 0.35).
+        n_results: Alias for max_results.
     """
     engine = get_engine()
     if n_results > 0:
@@ -92,13 +102,15 @@ def search_knowledge(
 
 
 @mcp.tool()
-def get_knowledge_context(file_path: str, start_line: int, line_count: int = 80) -> dict:
-    """Open the full note or a source line range after a search hit.
+def get_knowledge_context(file_path: str, start_line: int = 1, line_count: int = 80) -> dict:
+    """Open a search result's ref or a local file path.
+
+    Note references return the complete note and ignore the line arguments.
 
     Args:
-        file_path: The result ref or a local file path
-        start_line: Starting line number (1-indexed)
-        line_count: Number of lines to read
+        file_path: The ref returned by search_knowledge, or a local file path.
+        start_line: Starting line for a plain path (default 1).
+        line_count: Number of lines for a plain path (default 80).
     """
     engine = get_engine()
     return engine.get_knowledge_context(file_path, start_line, line_count, surface=_surface)

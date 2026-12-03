@@ -58,9 +58,9 @@ class SearchRequest(BaseModel):
 
 
 class KnowledgeContextRequest(BaseModel):
-    """Request model for line-window context reads."""
+    """Open a complete note or a line window from a reference or file path."""
     file_path: str
-    start_line: int
+    start_line: int = 1
     line_count: int = 80
 
 

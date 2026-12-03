@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 from fastapi.testclient import TestClient
 import pytest
@@ -32,11 +33,14 @@ def test_mcp_object_and_rest_list_include_complete_discovery(engine):
     assert list(payload) == ["confidence", "note", "results"]
     hit, = payload["results"]
     assert list(hit)[:9] == ["title", "project", "collection", "date", "status",
-                              "similarity", "matched_terms", "ref", "text_preview"]
+                              "similarity", "matched_terms", "ref", "truncated"]
     assert hit["title"] and hit["date"]
     assert hit["project"] == "canonical"
     assert hit["ref"] == f"discovery://{discovery.discovery_id}"
     assert hit["text_preview"] == content
+    assert hit["truncated"] is False
+    context, = asyncio.run(mcp_server.mcp.call_tool("get_knowledge_context", {"file_path": hit["ref"]}))
+    assert json.loads(context.text)["content"] == content
     assert engine.get_knowledge_context(hit["ref"], 1, 1)["content"] == content
 
     with TestClient(rest_api.app) as client:
@@ -52,6 +56,7 @@ def test_semantic_and_memory_context_refs(engine):
     hit, = engine.search_snippets("semanticneedle", collections=["facts"])
     assert hit.ref == f"semantic://fact/{semantic.record_id}"
     assert len(hit.text_preview) == 2000
+    assert hit.truncated
     assert engine.get_knowledge_context(hit.ref, 1, 1)["content"] == content
     card = engine.store_memory_card(MemoryCard(
         title="Card title", project="canonical", body="cardneedle Useful body.",
@@ -80,11 +85,13 @@ def test_unknown_project_suggests_three_stored_names(engine):
 def test_file_ref_opens_the_indexed_line_range(engine, tmp_path):
     path = tmp_path / "source.py"
     path.write_text("first\nneedle\nthird\nfourth\n")
-    engine.keyword_index.upsert_chunks("codebase", ["source-1"], ["needle"],
+    engine.keyword_index.upsert_chunks("codebase", ["source-1"], ["needle " + "x" * 800],
                                       [{"file_path": str(path), "start_line": 2, "end_line": 3}])
     hit, = engine.search_snippets("needle", collections=["codebase"])
     assert hit.ref == f"{path}:2-3"
     assert hit.file_path == str(path)
+    assert len(hit.text_preview) == 700
+    assert hit.truncated
     assert engine.get_knowledge_context(hit.ref, 1, 80)["content"] == "needle\nthird\n"
 
 
@@ -104,6 +111,8 @@ def test_mcp_budget_preserves_highest_ranked_note(engine):
     assert len(fitted.model_dump_json(indent=2)) <= 14_000
     assert len(fitted.results) == 6
     assert fitted.results[0].text_preview == top
+    assert fitted.results[0].truncated is False
+    assert fitted.results[-1].truncated is True
 
 
 def test_synthetic_alias_dry_run_and_migration_keep_stable_ids(tmp_path, monkeypatch):

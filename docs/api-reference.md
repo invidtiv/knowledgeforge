@@ -123,6 +123,7 @@ Curated notes and discoveries include up to 2,000 characters, and
 memory-card previews contain body and why. Code, documents and
 conversations include up to 700 characters. The default MCP response
 uses a 14,000-character budget, trimming lower-ranked previews first.
+A result sets `truncated` whenever its preview is shortened.
 An empty result includes a one-sentence note. An unknown project also
 includes the three closest stored project names, when available.
 
@@ -130,8 +131,8 @@ Pass the returned `ref` as `file_path` to MCP `get_knowledge_context` or
 REST `POST /api/v1/context`. References such as `discovery://<id>`,
 `semantic://fact/<id>`, and `memory://<id>` open complete notes. File
 references such as `src/auth.py:12-24` open the referenced source range.
-The context tool continues to accept a plain file path and explicit
-`start_line` and `line_count`.
+The context tool also accepts a plain file path with optional
+`start_line` (default 1) and `line_count`. Note refs ignore both line arguments.
 
 ---
 

@@ -973,19 +973,22 @@ class KnowledgeForgeEngine:
         title = str(meta.get("title") or (file_path and Path(file_path).name)
                     or next((line.strip() for line in preview.splitlines() if line.strip()), "")[:100]
                     or collection)
+        preview_limit = 2000 if notes else 700
         return SearchSnippet(
             title=title,
             project=str(meta.get("project") or meta.get("project_name") or meta.get("frontmatter_project") or ""),
             collection=collection, date=str(meta.get("source_date") or meta.get("created_at")
                                             or meta.get("timestamp") or meta.get("date") or "")[:10],
-            status=str(meta.get("status") or "active"), similarity=result.similarity,
-            matched_terms=result.matched_terms, ref=ref, text_preview=preview[:2000 if notes else 700],
+            status=str(meta.get("status") or "active"),
+            similarity=round(result.similarity, 3) if result.similarity is not None else None,
+            matched_terms=result.matched_terms, ref=ref, truncated=len(preview) > preview_limit,
+            text_preview=preview[:preview_limit],
             score=round(result.score, 4), trust=str(meta.get("trust_level") or "T4"),
             file_path=file_path, start_line=start, end_line=end,
         )
 
     def get_knowledge_context(
-        self, file_path: str, start_line: int, line_count: int, *, surface: str = "cli"
+        self, file_path: str, start_line: int = 1, line_count: int = 80, *, surface: str = "cli"
     ) -> dict:
         """Read a small line window directly from the local filesystem."""
         self._write_query_log("context", surface, file_path, start_line, line_count)

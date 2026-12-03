@@ -149,6 +149,7 @@ class SearchSnippet(BaseModel):
     similarity: float | None = None
     matched_terms: list[str] = Field(default_factory=list)
     ref: str
+    truncated: bool = False
     text_preview: str
     score: float
     trust: str
