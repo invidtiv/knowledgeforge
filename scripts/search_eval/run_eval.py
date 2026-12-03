@@ -227,13 +227,17 @@ def evaluate(engine, queries, cache, pools, excluded):
 
 
 def summarize(rows, gold):
-    topics = [row["topic"] for row in rows if row["topic"] is not None]
+    topic_rows = [row for row in rows if row["topic"] is not None]
+    topics = [row["topic"] for row in topic_rows]
+    topical_slots = round(sum(topics) * 5)
+    returned_slots = sum(min(5, row["results"]) for row in topic_rows)
     ids = [match for row in rows for match in row["identifiers"].values()]
     singletons = [row["singleton"] for row in rows if row["singleton"] is not None]
     elapsed = [row["search_seconds"] for row in rows]
     embedding = [row["embedding_seconds"] for row in rows]
     metrics = dict(
         on_topic_at_5=[mean(topics) if topics else None, len(topics)],
+        on_topic_returned_at_5=[topical_slots / returned_slots if returned_slots else None, returned_slots],
         identifier_recall_at_6=[sum(ids), len(ids)],
         singleton_in_top_3=[sum(singletons), len(singletons)],
         trimmed=sum(row["results"] < 6 for row in rows),

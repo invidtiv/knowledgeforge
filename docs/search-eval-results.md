@@ -482,3 +482,18 @@ provider's 1,536-dimensional embeddings for all 90 queries.
 "$python" "$audit/m3-rev2-compare.py"
 "$python" scripts/search_eval/run_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m3-rev2-final-verified.json"
 ```
+
+### Approved on-topic denominator correction
+
+The M3 reviewer accepted revision 2 after checking the dropped notes.
+The project-match proxy counted the lost same-project, different-subject
+notes as topical. Dividing by returned slots measures precision when the
+floor leaves slots empty. The fixed-slot measure remains alongside it.
+
+| Milestone | On-topic among returned top five | On-topic over fixed slots |
+|---|---:|---:|
+| M0 baseline | 40/105 (0.381) | 40/105 (0.381) |
+| M1 | 40/105 (0.381) | 40/105 (0.381) |
+| M2 | 57/105 (0.543) | 57/105 (0.543) |
+| M3 revision 1 | 86/105 (0.819) | 86/105 (0.819) |
+| M3 revision 2 | 83/101 (0.822) | 83/105 (0.790) |

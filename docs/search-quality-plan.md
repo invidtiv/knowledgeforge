@@ -183,7 +183,7 @@ To do
 Note: `_score_with_boost` ([engine.py:741](../src/knowledgeforge/core/engine.py)) is already unused. Leave it; removal is a separate clean-up.
 
 Acceptance criteria (eval through the real code path)
-- On-topic@5 at least 0.80 (baseline 0.38).
+- On-topic share of returned top-5 results at least 0.80, with the fixed-slot value reported beside it. The planner corrected this criterion after M3 rev 2 review because the relevance floor can intentionally leave slots empty, including when it removes same-project notes on a different subject.
 - Identifier recall@6 at least 26/28 (baseline 13/28).
 - Lone runbook or fact in top 3 for at most 2 of 26 unfiltered queries (baseline 19).
 - Gold MRR and nDCG are at least M2’s and no gold query loses more than 2 ranks.
