@@ -605,3 +605,84 @@ The API and MCP journals had no tracebacks or search warnings. Engine
 p50/p90 was 1.023/7.407 s with embedding at 0.446/0.620 s and zero failed
 legs. There were no eligible real-agent queries after excluding the
 known deployment and reviewer probes.
+
+## M5a/5e — API-backed MCP and configuration
+
+The worktree switches both MCP transports to the loopback API adapter.
+The [tool-to-route table](operations.md#mcp-api-backend-phase-5a5e)
+covers all 22 tools, exercised through MCP dispatch and the REST
+application with a temporary store. OB1 network calls were mocked.
+The explicit engine backend and unreachable-API error passed their
+regression checks. REST still returns a list. A gateway-marked request
+cannot access either new internal route or impersonate an MCP surface.
+The complete suite passed 110 tests, with four Starlette TestClient
+timeout deprecation warnings from the route-coverage test.
+
+Reset the corpus before replay and record the cutoff prune, keyword
+reconcile and project metadata normalization. No aliases or rebuilds
+were applied. The frozen manifest verified all 39 files.
+
+```bash
+export PYTHONPATH="$PWD/src:$PWD/scripts/search_eval"
+export KNOWLEDGEFORGE_SECRETS_FILE=/dev/null
+python=/home/bsdev/knowledgeforge/.venv/bin/python
+audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
+export KNOWLEDGEFORGE_CONFIG="$audit/m2-corpus.yaml"
+"$python" scripts/search_eval/corpus.py reset
+"$python" -m knowledgeforge.interfaces.cli index reconcile
+"$python" -m knowledgeforge.interfaces.cli index normalize-projects
+"$python" scripts/search_eval/run_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m5a-ranked.json"
+"$python" "$audit/m5a-hop.py"
+"$python" -m pytest -q
+```
+
+| Measure | M0 baseline | M4 | M5a/5e |
+|---|---:|---:|---:|
+| On-topic share of returned top five | 0.381 | 0.822 | 0.822 |
+| On-topic share of fixed top-five slots | 0.381 | 0.790 | 0.790 |
+| Identifier recall@6 | 13/28 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 19/26 | 0/26 | 0/26 |
+| Gold MRR@6 | 0.273 | 0.960 | 0.960 |
+| Gold recall@3 | 0.267 | 0.867 | 0.867 |
+| Gold recall@6 | 0.347 | 0.967 | 0.967 |
+| Graded nDCG@6 | 0.342 | 0.885 | 0.885 |
+| Trimmed queries | 1/70 | 6/70 | 6/70 |
+| Cached search time p50/p90 (s) | about 0.5–0.6/0.8–1.1 | see M4 | 0.318/0.523 |
+
+All 70 ranked key sequences matched M4. The replay returned 400 of 420
+slots and logged zero failed legs. Cached embedding lookup took
+0.002/0.003 ms p50/p90.
+
+The live log since M4 deploy has six searches, all known probes
+(IDs 17–22), with three intentionally empty and zero failed legs.
+Engine p50/p90 was 0.955/7.407 s and embedding p50/p90 was
+0.472/0.654 s, using nearest rank. The first-50 real-query check has
+no eligible rows after excluding the M3 and M4 verification windows
+and reviewer IDs 14–16 and 21–22. Live `lsof` still reports two Chroma
+holders, API and MCP. The tracked unit drop-in and repository configuration
+are ready for review. The live switch, config archival and machine
+records await GO.
+
+### Loopback hop measurement
+
+One API process at port 18742 opened the corpus. A separate MCP HTTP
+process at 18743 forwarded requests to it. While both listeners were
+active, `lsof -w -Fpc "$HOME/.local/share/knowledgeforge/search-quality-eval-corpus/chromadb/chroma.sqlite3"`
+showed only the API PID (2800166). The new MCP PID (2800167) held none
+of the vector database descriptors.
+
+Alternating REST-first and MCP-first order across 70 paired queries
+after one warm-up per route yielded 70 identical ordered ref lists and
+confidence values. All 20 no-answer MCP calls returned an empty list and
+low confidence. End-to-end p50/p90 was 384/621 ms through REST and
+424/789 ms through MCP HTTP. The paired raw differences were 4/319 ms.
+Subtracting the recorded engine time separately for each call gave
+paired MCP overhead of 36/194 ms p50/p90. That includes MCP framing,
+serialization and local scheduling as well as the extra HTTP request.
+The scratch client opens a fresh incoming MCP TCP connection per
+request. The in-process MCP-to-API client pools connections.
+
+See `m5a-hop.json`, `m5a-hop-decomposed.json` and disposable query-log
+event IDs 336–497. The first two scratch runs lost an MCP HTTP connection
+before the full replay completed. The third completed with both services
+exiting cleanly. The disconnect cause is unconfirmed.
