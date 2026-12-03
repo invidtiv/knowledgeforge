@@ -523,3 +523,60 @@ failed legs or collections, engine p50/p90 1.036/2.944 s and embedding
 p50/p90 0.485/0.743 s. Use the private timestamp file `m3-real-since` to
 exclude this probe window from the M4 live result-count and zero-result
 watch.
+
+## M4 — search payload and context references
+
+MCP returns `confidence`, `note` and `results` in that order. The
+enriched REST search-knowledge route still returns a list. Isolated
+contract tests cover a complete 1,500-character discovery in one
+MCP call, full note context for discovery and semantic refs, memory
+body and why, exact file ranges, an unknown project's three suggestions,
+and the MCP budget. The full suite passed 107 tests.
+
+The fresh eval corpus was cutoff-pruned, reconciled, and given the M3
+project-metadata normalization. No configured aliases were applied.
+The 70-query real-engine replay had all 70 ordered result lists identical
+to M3 rev 2. A separate replay through the FastMCP tool dispatch kept all
+400 results. MCP text sizes were 10,214.5 characters median and 14,000
+maximum. Before budgeting, the largest serialized response measured
+14,812 characters. The budget shortens lower-ranked previews first.
+All 20 no-answer probes remained empty with low confidence.
+
+| Measure | M3 revision 2 | M4 |
+|---|---:|---:|
+| On-topic among returned top five | 83/101 (0.822) | 83/101 (0.822) |
+| On-topic over fixed slots | 83/105 (0.790) | 83/105 (0.790) |
+| Identifier recall@6 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6 / recall@3 / recall@6 | 0.960 / 0.867 / 0.967 | 0.960 / 0.867 / 0.967 |
+| Graded nDCG@6 | 0.885 | 0.885 |
+| Trimmed queries / available slots | 6 / 400 of 420 | 6 / 400 of 420 |
+| Cached engine seconds p50 / p90 | 0.380 / 0.599 | 0.337 / 0.621 |
+| Cached embedding microseconds p50 / p90 | 1.90 / 2.41 | 2.22 / 2.63 |
+
+The D3 drafts include 216 observed spellings with registry and vector
+counts, proposed aliases, and tracked-source estimates for current and
+candidate paths. The working proposal is 23,201 code chunks after
+selecting the nested remote-play app repository, with the proportional
+Phase 5b gate of approximately 230 MB. The TailAgent identity row and
+the real alias map await owner review. Alias migration plumbing was
+exercised only on synthetic temporary test data, including a refusal
+before writes on a memory deduplication collision.
+
+Live since M3: nine manual probes, three deliberately empty,
+zero failed legs or collections, engine p50/p90 1.155/2.944 s,
+embedding p50/p90 0.555/0.743 s. There were no identifiable real
+agent searches after excluding our deployment probe window and the
+reviewer's three probes (query log IDs 14–16). The first-50 watch
+remains open. No M4 live changes were made.
+
+From the worktree, use the M3 revision 2 reset and migration sequence.
+Use the private audit directory for the two replay commands:
+
+```bash
+export PYTHONPATH="$PWD/src:$PWD/scripts/search_eval"
+python=/home/bsdev/knowledgeforge/.venv/bin/python
+audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
+"$python" scripts/search_eval/run_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m4-ranked.json"
+"$python" "$audit/m4-payload-eval.py"
+```

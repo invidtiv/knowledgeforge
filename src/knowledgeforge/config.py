@@ -72,6 +72,7 @@ class KnowledgeForgeConfig(BaseSettings):
     # Paths
     data_dir: str = "~/.local/share/knowledgeforge"
     obsidian_vault_path: str = ""
+    project_aliases: dict[str, str] = Field(default_factory=dict)
     project_paths: list[dict] = Field(default_factory=list)  # list of {"path": str, "name": str}
 
     # Embedding

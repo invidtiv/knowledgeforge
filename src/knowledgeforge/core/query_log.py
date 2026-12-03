@@ -77,7 +77,7 @@ class QueryLog:
             "args_json": sanitize_value(event["args_json"]),
             "results_json": [
                 result | {key: sanitize_value(result.get(key))
-                          for key in ("title", "project", "ref")}
+                          for key in ("title", "project", "ref", "file_path")}
                 for result in event["results_json"]
             ],
         }
@@ -144,8 +144,9 @@ class QueryLog:
             for fetch in fetches:
                 while event and event["ts"] <= fetch["ts"]:
                     for result in event["results_json"]:
-                        if result.get("ref"):
-                            newest[event["surface"], result["ref"]] = event
+                        for ref in (result.get("ref"), result.get("file_path")):
+                            if ref:
+                                newest[event["surface"], ref] = event
                     event = next(pending, None)
                 candidate = newest.get((fetch["surface"], fetch["ref"]))
                 if candidate and (datetime.fromisoformat(fetch["ts"]) -

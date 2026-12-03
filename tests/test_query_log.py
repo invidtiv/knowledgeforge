@@ -37,7 +37,8 @@ def test_log_records_results_and_context_followups(engine):
     assert event["errors_json"] == []
     hit, = event["results_json"]
     assert hit == {"rank": 1, "collection": "facts", "chunk_id": "fact-1", "project": "test",
-                   "title": "Telemetry", "ref": results[0].file_path, "score": results[0].score,
+                   "title": "Telemetry", "ref": results[0].file_path,
+                   "file_path": results[0].file_path, "score": results[0].score,
                    "cosine": None, "bm25": pytest.approx(-1e-6), "kw_rank": 0}
     assert engine.query_log.stats(7)["context_followup_rate"] == 1
     assert engine.query_log.path.stat().st_mode & 0o777 == 0o600

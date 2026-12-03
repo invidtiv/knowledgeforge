@@ -19,6 +19,8 @@ from typing import Optional
 
 import chromadb
 
+from knowledgeforge.core.project_aliases import alias_metadata_updates
+
 logger = logging.getLogger(__name__)
 
 
@@ -379,8 +381,7 @@ class VectorStore:
             WHERE c.name = ?
         """, (collection,))}
 
-    def normalize_project_metadata(self, collection: str, *, dry_run: bool) -> int:
-        """Backfill project_norm without reading document text or embeddings."""
+    def _project_metadata_rows(self, collection: str) -> tuple[tuple, list[tuple]]:
         fields = ("project_normalized", "project_name", "project", "frontmatter_project", "project_norm")
         values_sql = ", ".join(f"MAX(CASE WHEN m.key = ? THEN m.string_value END)" for _ in fields)
         rows = self._metadata_inventory(f"""
@@ -392,12 +393,31 @@ class VectorStore:
             WHERE c.name = ? AND m.key IN (?, ?, ?, ?, ?)
             GROUP BY e.embedding_id
         """, (*fields, collection, *fields))
+        return fields, rows
+
+    def normalize_project_metadata(self, collection: str, *, dry_run: bool) -> int:
+        """Backfill project_norm without reading document text or embeddings."""
+        _, rows = self._project_metadata_rows(collection)
         pending = []
         for record_id, *metadata in rows:
             current = metadata.pop()
             project = next((value.strip().casefold() for value in metadata if value and value.strip()), "")
             if project and project != current:
                 pending.append((record_id, {"project_norm": project}))
+        if not dry_run:
+            for offset in range(0, len(pending), 1000):
+                batch = pending[offset:offset + 1000]
+                self.update(collection, ids=[item[0] for item in batch],
+                            metadatas=[item[1] for item in batch])
+        return len(pending)
+
+    def migrate_project_aliases(self, collection: str, aliases: dict[str, str], *, dry_run: bool) -> int:
+        fields, rows = self._project_metadata_rows(collection)
+        pending = []
+        for record_id, *values in rows:
+            updates = alias_metadata_updates(dict(zip(fields, values)), aliases)
+            if updates:
+                pending.append((record_id, updates))
         if not dry_run:
             for offset in range(0, len(pending), 1000):
                 batch = pending[offset:offset + 1000]

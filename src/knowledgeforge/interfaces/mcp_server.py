@@ -8,7 +8,7 @@ from mcp.server.fastmcp import FastMCP
 from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
-from knowledgeforge.core.models import Chunk, MemoryCard
+from knowledgeforge.core.models import Chunk, MemoryCard, SearchKnowledgeResponse
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +27,20 @@ def get_engine() -> KnowledgeForgeEngine:
     return _engine
 
 
+def _fit_search_payload(payload: SearchKnowledgeResponse, limit: int = 14_000) -> SearchKnowledgeResponse:
+    """Budget the formatted MCP text, trimming lower-ranked previews first."""
+    if len(payload.model_dump_json(indent=2)) <= limit:
+        return payload
+    for hit in reversed(payload.results):
+        excess = len(payload.model_dump_json(indent=2)) - limit
+        if excess <= 0:
+            break
+        hit.text_preview = hit.text_preview[:max(0, len(hit.text_preview) - excess)]
+    while payload.results and len(payload.model_dump_json(indent=2)) > limit:
+        payload.results.pop()
+    return payload
+
+
 @mcp.tool()
 def search_knowledge(
     query: str,
@@ -37,9 +51,14 @@ def search_knowledge(
     max_results: int = 6,
     min_score_threshold: float = 0.35,
     n_results: int = 0,
-) -> list[dict]:
-    """Search the knowledge base across documentation, code, and agent discoveries.
-    Returns lean snippets suitable for Search-then-Get workflows.
+) -> SearchKnowledgeResponse:
+    """Search indexed documents, code, agent discoveries and curated memory.
+
+    Pass project when the system is known. Confidence and note describe the
+    response. Results give title, project, collection, date, status, cosine
+    similarity, matched terms and a reference for get_knowledge_context.
+    Notes include up to 2,000 characters; file snippets include up to 700.
+    The rank-fusion score controls ordering.
 
     Args:
         query: Search query text
@@ -59,7 +78,7 @@ def search_knowledge(
     col_list = [c.strip() for c in collections.split(",") if c.strip()] or None
     tag_list = [t.strip() for t in tags.split(",") if t.strip()] or None
 
-    snippets = engine.search_snippets(
+    payload = engine.search_knowledge(
         query=query,
         project=project or None,
         max_results=max_results,
@@ -69,15 +88,15 @@ def search_knowledge(
         language=language or None,
         surface=_surface,
     )
-    return [s.model_dump() for s in snippets]
+    return _fit_search_payload(payload) if max_results <= 6 else payload
 
 
 @mcp.tool()
 def get_knowledge_context(file_path: str, start_line: int, line_count: int = 80) -> dict:
-    """Read exact source lines after a search hit.
+    """Open the full note or a source line range after a search hit.
 
     Args:
-        file_path: File path returned by search_knowledge
+        file_path: The result ref or a local file path
         start_line: Starting line number (1-indexed)
         line_count: Number of lines to read
     """
@@ -290,7 +309,7 @@ def search_memory_cards(
         title = meta.get("title", "")
         if title:
             lines.append(f"Title: {title}")
-        lines.append(result.content[:700])
+        lines.append(engine.memory_card_body(result.content, meta)[:2000])
         lines.append("")
     return "\n".join(lines)
 

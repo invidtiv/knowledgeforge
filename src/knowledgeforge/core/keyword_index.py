@@ -12,6 +12,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from knowledgeforge.core.project_aliases import alias_metadata_updates
+
 logger = logging.getLogger(__name__)
 
 
@@ -369,6 +371,49 @@ class KeywordIndex:
                 "DELETE FROM keyword_chunks WHERE collection = ? AND lower(project_name) = lower(?)",
                 (collection, project_name),
             )
+
+    def get_content(self, collection: str, chunk_id: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT content FROM keyword_chunks WHERE collection = ? AND chunk_id = ? LIMIT 1",
+                (collection, chunk_id),
+            ).fetchone()
+        return row["content"] if row else None
+
+    def migrate_project_aliases(self, aliases: dict[str, str], *, dry_run: bool) -> int:
+        with self._lock, self._conn:
+            rows = self._conn.execute(
+                "SELECT rowid, project_name, metadata_json FROM keyword_chunks"
+            ).fetchall()
+            updates = []
+            for rowid, name, raw in rows:
+                canonical = aliases.get(str(name or "").strip().casefold(), name)
+                try:
+                    metadata = json.loads(raw or "{}")
+                except json.JSONDecodeError:
+                    metadata = {}
+                changed = alias_metadata_updates(metadata, aliases)
+                if changed:
+                    raw = json.dumps(metadata | changed, ensure_ascii=True, sort_keys=True)
+                if canonical != name or changed:
+                    updates.append((canonical, raw, rowid))
+            if not dry_run:
+                self._conn.executemany(
+                    "UPDATE keyword_chunks SET project_name=?, metadata_json=? WHERE rowid=?", updates
+                )
+        return len(updates)
+
+    def project_names(self, collections: list[str]) -> list[str]:
+        if not collections:
+            return []
+        marks = ",".join("?" for _ in collections)
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT DISTINCT project_name FROM keyword_chunks "
+                f"WHERE collection IN ({marks}) AND trim(project_name) <> '' ORDER BY project_name",
+                collections,
+            ).fetchall()
+        return [row["project_name"] for row in rows]
 
     def collection_counts(self) -> dict[str, int]:
         with self._lock:

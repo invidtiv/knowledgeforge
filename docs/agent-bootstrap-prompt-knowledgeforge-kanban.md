@@ -317,7 +317,8 @@ Use these KnowledgeForge tools first:
 - `search_semantic_memory` - curated facts, runbooks, and project overviews
 - `list_semantic_memory` - list known semantic records
 - `get_semantic_audit` - inspect memory coverage and quality
-- `search_knowledge` - search docs, code, discoveries, and indexed context
+- `search_knowledge` - search indexed code, documents, discoveries and notes. Pass the known project. Read the response confidence and note before the ranked results.
+- `get_knowledge_context` - open the full note or source range using a result’s `ref` as `file_path`.
 - `get_project_context` - retrieve a project overview
 - `store_discovery` or `store_memory_card` - store durable, non-secret findings
 

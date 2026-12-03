@@ -262,3 +262,16 @@ documents with an eight-document minimum for small indexes. Common and unseen qu
 terms count toward the denominator. Identifiers split by the FTS tokenizer
 use exact phrase document frequency. This uses a connection-local FTS
 vocabulary and does not require an index migration.
+
+
+### Project aliases
+
+Set `project_aliases` to the approved spellings and canonical names. The
+engine accepts aliases for project searches and canonicalizes newly
+stored project names. After taking backups and stopping competing
+writers, preview the stored metadata changes with
+`knowledgeforge index migrate-aliases`. Apply them with
+`knowledgeforge index migrate-aliases --apply`, then repeat the preview
+to check it reports zero changes. The migration preserves note IDs and
+embeddings. It stops before writing if canonicalization would collide
+with another memory card's deduplication hash.

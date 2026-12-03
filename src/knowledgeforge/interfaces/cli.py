@@ -199,6 +199,20 @@ def index_normalize_projects(dry_run: bool = typer.Option(False, "--dry-run")):
     typer.echo(json.dumps(report, indent=2))
 
 
+@index_app.command("migrate-aliases")
+def index_migrate_aliases(apply: bool = typer.Option(False, "--apply")):
+    """Preview or apply the configured project aliases across offline stores."""
+    from knowledgeforge.core.engine import KnowledgeForgeEngine
+
+    config = KnowledgeForgeConfig.load_config()
+    engine = KnowledgeForgeEngine(config, reconcile_on_startup=False)
+    try:
+        report = engine.migrate_project_aliases(dry_run=not apply)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(report, indent=2))
+
+
 @index_app.command("vault")
 def index_vault(full: bool = typer.Option(False, "--full", help="Full reindex")):
     """Index/reindex the Obsidian vault."""

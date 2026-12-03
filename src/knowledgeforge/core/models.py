@@ -127,6 +127,7 @@ class SearchResult(BaseModel):
     collection: str                    # docs, code, or discoveries
     similarity: float | None = None
     matched_terms: list[str] = Field(default_factory=list)
+    chunk_id: str | None = Field(default=None, exclude=True)
 
 
 class SearchResponse(BaseModel):
@@ -139,12 +140,28 @@ class SearchResponse(BaseModel):
 
 
 class SearchSnippet(BaseModel):
-    """Lean snippet response for Search-then-Get workflows."""
+    """Tool-facing search result with a stable context reference."""
+    title: str
+    project: str
+    collection: str
+    date: str
+    status: str
+    similarity: float | None = None
+    matched_terms: list[str] = Field(default_factory=list)
+    ref: str
     text_preview: str
+    score: float
+    trust: str
     file_path: str
     start_line: int
     end_line: int
-    score: float
+
+
+class SearchKnowledgeResponse(BaseModel):
+    """Search tool response, with confidence before the result list."""
+    confidence: str
+    note: str
+    results: list[SearchSnippet]
 
 
 class Discovery(BaseModel):

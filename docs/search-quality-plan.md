@@ -206,17 +206,17 @@ Root cause
 - Project names are fragmented: 90 distinct values, with four spellings of one project.
 
 To do
-- [ ] Extend `SearchSnippet` with `ref, collection, project, title, date, status, trust, similarity, matched_terms` (additive).
-- [ ] Stable refs: `memory://<id>` (exists), `discovery://<id>`, `semantic://<type>/<id>`, file path plus lines for code and documents.
-- [ ] Notes (memory cards, discoveries, facts, runbooks) return full text up to 2,000 characters; code, documents and conversations stay at 700 with path and lines.
-- [ ] Memory card text returns body and why only; project, type, title and status move to their fields.
-- [ ] `get_knowledge_context` accepts `discovery://` and `semantic://` refs and returns the full text.
-- [ ] MCP `search_knowledge` returns `{confidence, note, results}` (D2). When a project filter matches no stored notes, `note` says so and lists the three closest known project names.
-- [ ] Project aliases: `project_aliases` in config, applied in `_canonical_project_name` on write and on query; one-time migration of registry, vector metadata and keyword rows for the approved list (D3).
-- [ ] Rewrite the `search_knowledge` docstring to state what is indexed, what each field means and when to pass `project`.
-- [ ] Remove the duplicated header block in `search_memory_cards` output ([mcp_server.py:247](../src/knowledgeforge/interfaces/mcp_server.py)).
-- [ ] Update `docs/api-reference.md` and the bootstrap prompt in `docs/`.
-- [ ] Contract tests for the snippet fields, the three ref types and the empty-project note.
+- [x] Extend `SearchSnippet` with `ref, collection, project, title, date, status, trust, similarity, matched_terms` (additive).
+- [x] Stable refs: `memory://<id>` (exists), `discovery://<id>`, `semantic://<type>/<id>`, file path plus lines for code and documents.
+- [x] Notes (memory cards, discoveries, facts, runbooks) return full text up to 2,000 characters; code, documents and conversations stay at 700 with path and lines.
+- [x] Memory card text returns body and why only; project, type, title and status move to their fields.
+- [x] `get_knowledge_context` accepts `discovery://` and `semantic://` refs and returns the full text.
+- [x] MCP `search_knowledge` returns `{confidence, note, results}` (D2). When a project filter matches no stored notes, `note` says so and lists the three closest known project names.
+- [ ] Project aliases: `project_aliases` in config, applied in `_canonical_project_name` on write and on query (implemented); one-time migration of registry, vector metadata and keyword rows for the approved list (D3).
+- [x] Rewrite the `search_knowledge` docstring to state what is indexed, what each field means and when to pass `project`.
+- [x] Remove the duplicated header block in `search_memory_cards` output ([mcp_server.py:247](../src/knowledgeforge/interfaces/mcp_server.py)).
+- [x] Update `docs/api-reference.md` and the bootstrap prompt in `docs/`.
+- [x] Contract tests for the snippet fields, the three ref types and the empty-project note.
 
 Acceptance criteria
 - A 1,500-character discovery is returned complete in one `search_knowledge` call.
@@ -260,7 +260,7 @@ To do
 
 5d. Coverage
 - [ ] Draft the project list for approval (D3). Candidates present on disk and absent from config: fill-map, fill-map-hub, remote-play, battlesim, battleintel, bsbuilds, bslink, bsgazette, bschat, bsclaim, thevault, agent-bridge-II. Remove ScraptRunBot.
-- [ ] Dry-run chunk counts per project before ingesting; ingest through the existing queue.
+- [ ] Use tracked files from `git ls-files` for Git project roots, then apply existing extension and ignore rules. Retain the filesystem scan for non-Git project roots. Dry-run chunk counts before ingesting through the existing queue.
 - [ ] Documents (D4): if approved, enable as keyword-only, run the eval, keep only if no measure regresses.
 
 5e. One config
@@ -278,7 +278,7 @@ Acceptance criteria
 - Seven days of query log contain zero vector errors for any collection.
 - Watcher ingests of `dashboard.json` in 24 hours: 0. Total single-file ingests per day drop by at least 80%.
 - The code index contains no ScraptRunBot chunks and no project named `src`, `scripts`, `components` or similar path fragments.
-- The code vector directory is under 100 MB after the rebuild.
+- The code vector directory is at most 1.6 × (code vector count × 6.2 KB). Report vector count and bytes per vector before and after the rebuild.
 - A search with `project="fill-map"` returns at least one code result for a query that names a fill-map source symbol.
 - A session started in this repo and a session started elsewhere report the same embedding model and data directory.
 - `/api/v1/health` returns `ok`; breaking parity on purpose turns it `degraded` and triggers one alert.

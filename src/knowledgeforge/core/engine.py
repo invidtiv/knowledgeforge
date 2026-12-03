@@ -14,6 +14,7 @@ import sqlite3
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -30,7 +31,7 @@ from knowledgeforge.core.ranking import RankingParameters, fuse, informative_sha
 from knowledgeforge.core.store import VectorStore
 from knowledgeforge.core.models import (
     Chunk, Discovery, SearchResult, SearchResponse, IngestResult, ProjectInfo,
-    SearchSnippet, SemanticRecord, MemoryCard,
+    SearchKnowledgeResponse, SearchSnippet, SemanticRecord, MemoryCard,
     ConversationExchange, MemoryCardAnswer, MemoryCardAnswerSelection,
     MemoryCardFinding,
 )
@@ -186,6 +187,22 @@ class KnowledgeForgeEngine:
                 logger.info("Keyword reconciliation for %s: %s", name, report[name])
         return report
 
+    def migrate_project_aliases(self, *, dry_run: bool = True) -> dict:
+        """Apply an approved configuration map to existing records offline."""
+        aliases = {name.strip().casefold(): project.strip()
+                   for name, project in self.config.project_aliases.items() if name.strip() and project.strip()}
+        if not aliases:
+            return {"registry": 0, "vectors": {}, "keyword": 0}
+        registry = self.memory_registry.migrate_project_aliases(aliases, dry_run=True)
+        vectors = {
+            name: self.store.migrate_project_aliases(name, aliases, dry_run=dry_run)
+            for name in self._index_collections() if not self._collection_is_keyword_only(name)
+        }
+        keyword = self.keyword_index.migrate_project_aliases(aliases, dry_run=dry_run)
+        if not dry_run:
+            self.memory_registry.migrate_project_aliases(aliases, dry_run=False)
+        return {"registry": registry, "vectors": vectors, "keyword": keyword}
+
     def get_index_parity(self) -> dict[str, dict]:
         vector_counts = self.store.collection_counts()
         keyword_counts = self.keyword_index.collection_counts()
@@ -315,7 +332,10 @@ class KnowledgeForgeEngine:
             return project
 
         candidate = str(project).strip()
-        candidate_key = candidate.lower()
+        candidate_key = candidate.casefold()
+        for alias, canonical in getattr(self.config, "project_aliases", {}).items():
+            if alias.strip().casefold() == candidate_key:
+                return canonical.strip()
 
         for configured in self.config.project_paths:
             name = str(configured.get("name") or "")
@@ -484,14 +504,13 @@ class KnowledgeForgeEngine:
         finally:
             event["embed_ms"] = (time.perf_counter() - started) * 1000
 
-    @staticmethod
-    def _logged_result(rank, result, detail):
+    def _logged_result(self, rank, result, detail):
         metadata = result.metadata or {}
-        ref = metadata.get("file_path") or metadata.get("source_file")
+        ref, path, _, _ = self._snippet_reference(result, detail.get("chunk_id"))
         return {
             "rank": rank, "collection": result.collection, "chunk_id": detail["chunk_id"],
             "project": metadata.get("project") or metadata.get("project_name") or metadata.get("frontmatter_project"),
-            "title": metadata.get("title"), "ref": ref, "score": result.score,
+            "title": metadata.get("title"), "ref": ref, "file_path": path, "score": result.score,
             "cosine": detail.get("cosine"), "bm25": detail.get("bm25"), "kw_rank": detail.get("kw_rank"),
         }
 
@@ -624,7 +643,7 @@ class KnowledgeForgeEngine:
                 SearchResult(
                     content=hit["content"], score=round(hit["score"], 4), metadata=hit["metadata"],
                     collection=hit["collection"], similarity=hit.get("cosine"),
-                    matched_terms=hit["matched_terms"],
+                    matched_terms=hit["matched_terms"], chunk_id=hit["chunk_id"],
                 )
                 for hit in hits
             ]
@@ -829,7 +848,29 @@ class KnowledgeForgeEngine:
         surface: str = "cli",
         tool: str = "search_knowledge",
     ) -> list[SearchSnippet]:
-        """Search and return lean snippets for tool-facing responses."""
+        """Return the existing REST list shape with enriched snippets."""
+        return self.search_knowledge(
+            query=query, project=project, max_results=max_results, min_score_threshold=min_score_threshold,
+            collections=collections, tags=tags, language=language, category=category,
+            confirmed_only=confirmed_only, surface=surface, tool=tool,
+        ).results
+
+    def search_knowledge(
+        self,
+        query: str,
+        project: str = None,
+        max_results: int = 6,
+        min_score_threshold: float = 0.35,
+        collections: list[str] = None,
+        tags: list[str] = None,
+        language: str = None,
+        category: str = None,
+        confirmed_only: bool = False,
+        *,
+        surface: str = "cli",
+        tool: str = "search_knowledge",
+    ) -> SearchKnowledgeResponse:
+        """Search once and attach tool-facing evidence and context references."""
         if collections is None:
             collections = [
                 self.config.facts_collection,
@@ -856,38 +897,105 @@ class KnowledgeForgeEngine:
             tool=tool,
         )
 
-        snippets: list[SearchSnippet] = []
-        for result in response.results:
-            meta = result.metadata or {}
-            file_path = str(meta.get("file_path") or meta.get("source_file") or "")
-            snippets.append(
-                SearchSnippet(
-                    text_preview=result.content[:700],
-                    file_path=file_path,
-                    start_line=int(meta.get("start_line", 0) or 0),
-                    end_line=int(meta.get("end_line", 0) or 0),
-                    score=round(result.score, 4),
-                )
-            )
-        return snippets
+        note = ""
+        if not response.results:
+            note = "No matching results were found."
+            if project:
+                note = self._empty_project_note(project, note)
+        return SearchKnowledgeResponse(
+            confidence=response.confidence, note=note,
+            results=[self._format_search_snippet(result) for result in response.results],
+        )
+
+    def _empty_project_note(self, project: str, fallback: str) -> str:
+        canonical = self._normalize_project_name(self._canonical_project_name(project))
+        names = {
+            self._normalize_project_name(name): name
+            for name in (self._canonical_project_name(item)
+                         for item in self.keyword_index.project_names(self._index_collections()))
+            if name
+        }
+        if canonical in names:
+            return fallback
+        closest = sorted(names, key=lambda name: (-SequenceMatcher(None, canonical, name).ratio(), name))[:3]
+        suggestions = ", ".join(names[name] for name in closest)
+        # Keep the no-results note to one sentence.
+        if suggestions:
+            return f"No stored notes match project {project[:160]!r} (closest projects: {suggestions})."
+        return f"No stored notes match project {project[:160]!r}."
+
+    @staticmethod
+    def memory_card_body(text: str, metadata: dict) -> str:
+        """Return the body and why from a stored memory-card document."""
+        if not text.startswith("Project: "):
+            return text
+        _, separator, body = text.partition("\nBody: ")
+        if not separator:
+            _, separator, body = text.partition("\nWhy: ")
+            if not separator:
+                return text
+            body = "Why: " + body
+        source = " ".join(
+            str(metadata[key]) for key in ("source_conversation", "source_date") if metadata.get(key)
+        )
+        if source and body.endswith("\nSource: " + source):
+            body = body.removesuffix("\nSource: " + source)
+        return body
+
+    def _snippet_reference(self, result: SearchResult, chunk_id: str | None = None) -> tuple[str, str, int, int]:
+        meta = result.metadata or {}
+        collection = result.collection
+        file_path = str(meta.get("file_path") or meta.get("source_file") or meta.get("archive_path") or "")
+        start = int(meta.get("start_line") or meta.get("line_start") or 0)
+        end = int(meta.get("end_line") or meta.get("line_end") or start)
+        ref = f"{file_path}:{start}-{end}" if file_path and start > 0 else file_path
+        if collection == self.config.memory_cards_collection:
+            card_id = meta.get("card_id") or meta.get("memory_card_id")
+            if card_id:
+                ref = f"memory://{card_id}"
+        elif collection == self.config.discoveries_collection and meta.get("discovery_id"):
+            ref = f"discovery://{meta['discovery_id']}"
+        elif collection in self._small_index_collections() and meta.get("record_id") and meta.get("record_type"):
+            ref = f"semantic://{meta['record_type']}/{meta['record_id']}"
+        chunk_id = chunk_id or result.chunk_id
+        if not ref and chunk_id:
+            ref = f"chunk://{collection}/{chunk_id}"
+        return ref, file_path, start, end
+
+    def _format_search_snippet(self, result: SearchResult) -> SearchSnippet:
+        meta = result.metadata or {}
+        collection = result.collection
+        ref, file_path, start, end = self._snippet_reference(result)
+        preview = result.content
+        notes = collection in self._small_index_collections()
+        if collection == self.config.memory_cards_collection:
+            preview = self.memory_card_body(preview, meta)
+        title = str(meta.get("title") or (file_path and Path(file_path).name)
+                    or next((line.strip() for line in preview.splitlines() if line.strip()), "")[:100]
+                    or collection)
+        return SearchSnippet(
+            title=title,
+            project=str(meta.get("project") or meta.get("project_name") or meta.get("frontmatter_project") or ""),
+            collection=collection, date=str(meta.get("source_date") or meta.get("created_at")
+                                            or meta.get("timestamp") or meta.get("date") or "")[:10],
+            status=str(meta.get("status") or "active"), similarity=result.similarity,
+            matched_terms=result.matched_terms, ref=ref, text_preview=preview[:2000 if notes else 700],
+            score=round(result.score, 4), trust=str(meta.get("trust_level") or "T4"),
+            file_path=file_path, start_line=start, end_line=end,
+        )
 
     def get_knowledge_context(
         self, file_path: str, start_line: int, line_count: int, *, surface: str = "cli"
     ) -> dict:
         """Read a small line window directly from the local filesystem."""
         self._write_query_log("context", surface, file_path, start_line, line_count)
-        if file_path.startswith("memory://"):
-            card_id = file_path.removeprefix("memory://")
-            card = self.memory_registry.get_card(card_id)
-            if not card:
-                raise FileNotFoundError(f"Memory card not found: {file_path}")
-            return {
-                "file_path": file_path,
-                "start_line": 1,
-                "end_line": 1,
-                "line_count": 1,
-                "content": card.to_embedding_text(),
-            }
+        note = self._read_note_context(file_path)
+        if note is not None:
+            return note
+        ref_match = re.fullmatch(r"(.*):(\d+)-(\d+)", file_path)
+        if ref_match:
+            file_path, first, last = ref_match.groups()
+            start_line, line_count = int(first), max(1, int(last) - int(first) + 1)
 
         resolved_path = self._resolve_context_path(file_path)
         if not resolved_path:
@@ -920,6 +1028,39 @@ class KnowledgeForgeEngine:
             "line_count": (safe_end - safe_start + 1),
             "content": content,
         }
+
+    def _read_note_context(self, ref: str) -> dict | None:
+        if ref.startswith("memory://"):
+            card = self.memory_registry.get_card(ref.removeprefix("memory://"))
+            if not card:
+                raise FileNotFoundError(f"Memory card not found: {ref}")
+            content = card.to_embedding_text()
+        elif ref.startswith("discovery://"):
+            note = self.discovery_manager.get(ref.removeprefix("discovery://"))
+            if not note:
+                raise FileNotFoundError(f"Discovery not found: {ref}")
+            content = note.content
+        elif ref.startswith(("semantic://", "chunk://")):
+            kind, _, remainder = ref.partition("://")
+            label, _, record_id = remainder.partition("/")
+            types = {"fact": self.config.facts_collection, "runbook": self.config.runbooks_collection,
+                     "project_overview": self.config.project_overviews_collection}
+            collection = types.get(label) if kind == "semantic" else label
+            if not record_id or collection not in self._index_collections():
+                raise FileNotFoundError(f"Knowledge reference not found: {ref}")
+            chunk_id = f"semantic_{label}_{record_id}" if kind == "semantic" else record_id
+            if self._collection_is_keyword_only(collection):
+                content = self.keyword_index.get_content(collection, chunk_id)
+            else:
+                data = self.store.get(collection, ids=[chunk_id])
+                content = data["documents"][0] if data.get("ids") else None
+            if content is None:
+                raise FileNotFoundError(f"Knowledge reference not found: {ref}")
+        else:
+            return None
+        lines = 1 if ref.startswith("memory://") else max(1, len(content.splitlines()))
+        return {"file_path": ref, "start_line": 1, "end_line": lines,
+                "line_count": lines, "content": content}
 
     def _resolve_context_path(self, file_path: str) -> Optional[Path]:
         """Resolve relative file paths from indexed metadata to real files."""

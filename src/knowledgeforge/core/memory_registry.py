@@ -70,6 +70,29 @@ class MemoryRegistry:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_memory_truth ON memory_cards(current_truth);")
         conn.commit()
 
+    def migrate_project_aliases(self, aliases: dict[str, str], *, dry_run: bool) -> int:
+        """Update project and deduplication hash without changing stable card IDs."""
+        with self.conn:
+            rows = self.conn.execute("SELECT * FROM memory_cards").fetchall()
+            updates, hashes = [], {}
+            for row in rows:
+                card = self._row_to_card(row)
+                project = aliases.get(card.project.casefold(), card.project)
+                if project != card.project:
+                    card.project = project
+                    digest = card.content_hash()
+                    updates.append((project, digest, card.card_id))
+                else:
+                    digest = row["content_hash"]
+                if digest in hashes:
+                    raise ValueError(f"Alias migration would collide for cards {hashes[digest]} and {card.card_id}")
+                hashes[digest] = card.card_id
+            if not dry_run:
+                self.conn.executemany(
+                    "UPDATE memory_cards SET project=?, content_hash=? WHERE card_id=?", updates
+                )
+        return len(updates)
+
     def upsert_card(self, card: MemoryCard) -> MemoryCard:
         """Insert or replace a card, deduping by stable content hash."""
         content_hash = card.content_hash()
