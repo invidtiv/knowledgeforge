@@ -254,3 +254,11 @@ The migration adds `project_norm` to existing vector records with project
 metadata. New vector records populate it on write. The final dry run
 should report zero pending changes. Keyword search can normalize the
 existing project column in SQL.
+
+The lexical relevance fallback uses document frequencies from FTS5. For a
+low-cosine or keyword-only hit, matched rare terms must contribute at least 25% of
+the full query’s IDF mass to qualify for ranking. The rarity limit is 1% of indexed
+documents with an eight-document minimum for small indexes. Common and unseen query
+terms count toward the denominator. Identifiers split by the FTS tokenizer
+use exact phrase document frequency. This uses a connection-local FTS
+vocabulary and does not require an index migration.

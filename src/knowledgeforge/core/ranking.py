@@ -10,11 +10,17 @@ class RankingParameters:
     vector_weight: float
     keyword_weight: float
     min_cosine: float
-    min_matched_terms: int
+    informative_weights: dict[str, float]
+    query_idf: float
+    min_idf_share: float
 
 
 def terms(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.casefold()))
+
+
+def informative_share(matched: list[str], weights: dict[str, float], query_idf: float) -> float:
+    return sum(weights.get(term, 0.0) for term in matched) / (query_idf or 1.0)
 
 
 def fuse(vector_hits: list[dict], keyword_hits: list[dict], params: RankingParameters) -> list[dict]:
@@ -39,12 +45,12 @@ def fuse(vector_hits: list[dict], keyword_hits: list[dict], params: RankingParam
     if not max_weight:
         return []
     query_terms = terms(params.query)
-    required_terms = min(params.min_matched_terms, max(1, len(query_terms)))
     survivors = []
     for hit in merged.values():
         matched = sorted(query_terms & terms(hit["content"]))
         cosine = hit.get("cosine")
-        if (cosine is None or cosine < params.min_cosine) and len(matched) < required_terms:
+        if ((cosine is None or cosine < params.min_cosine)
+                and informative_share(matched, params.informative_weights, params.query_idf) < params.min_idf_share):
             continue
         hit["matched_terms"] = matched
         hit["score"] = hit["rrf"] * (params.k + 1) / max_weight * (0.85 + 0.15 * hit["trust"])

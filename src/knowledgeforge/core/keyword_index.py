@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from math import log1p
 import os
 import re
 import sqlite3
@@ -189,6 +190,45 @@ class KeywordIndex:
                 }
             )
         return results
+
+    def informative_term_weights(self, query_terms: set[str], max_df_fraction: float) -> tuple[dict[str, float], float]:
+        """Return rare-term weights and the IDF mass of the full query."""
+        if not query_terms:
+            return {}, 0.0
+        tokenized = {term: re.findall(r"[^\W_]+", term) for term in query_terms}
+        words = sorted({parts[0] for parts in tokenized.values() if len(parts) == 1})
+        with self._lock:
+            self._conn.execute(
+                "CREATE VIRTUAL TABLE IF NOT EXISTS temp.keyword_vocabulary "
+                "USING fts5vocab(main, keyword_chunks, 'row')"
+            )
+            # FTS5's default columnsize table has one lightweight row per document.
+            total = self._conn.execute("SELECT COUNT(*) FROM keyword_chunks_docsize").fetchone()[0]
+            occurrences = {}
+            if words:
+                placeholders = ",".join("?" for _ in words)
+                occurrences = dict(self._conn.execute(
+                    f"SELECT term, doc FROM temp.keyword_vocabulary WHERE term IN ({placeholders})", words
+                ).fetchall())
+            max_count = max(8, total * max_df_fraction)
+            weights = {}
+            total_idf = 0.0
+            for term, parts in tokenized.items():
+                if not parts:
+                    continue
+                count = occurrences.get(parts[0], 0)
+                if len(parts) > 1:
+                    # unicode61 splits identifiers at underscores. Count the
+                    # indexed phrase, rather than treating its parts as hits.
+                    phrase = '"' + " ".join(parts) + '"'
+                    count = self._conn.execute(
+                        "SELECT COUNT(*) FROM keyword_chunks WHERE keyword_chunks MATCH ?", (phrase,)
+                    ).fetchone()[0]
+                idf = log1p((total + 1) / (count + 1))
+                total_idf += idf
+                if count <= max_count:
+                    weights[term] = idf
+            return weights, total_idf
 
     def search_global(self, query: str, collection_filters: dict[str, dict], limit: int,
                       *, project: str | None = None) -> list[dict]:

@@ -63,6 +63,9 @@ class _ExplodingKeywordIndex:
 
 
 class _SearchKeywordIndex:
+    def informative_term_weights(self, query_terms, max_df_fraction):
+        return {term: 1.0 for term in query_terms}, len(query_terms)
+
     def search_global(self, *args, **kwargs):
         return [
             {

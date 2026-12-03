@@ -26,7 +26,7 @@ from knowledgeforge.core.embedder import Embedder
 from knowledgeforge.core.keyword_index import KeywordIndex
 from knowledgeforge.core.memory_registry import MemoryRegistry
 from knowledgeforge.core.query_log import QueryLog, timestamp
-from knowledgeforge.core.ranking import RankingParameters, fuse, terms
+from knowledgeforge.core.ranking import RankingParameters, fuse, informative_share, terms
 from knowledgeforge.core.store import VectorStore
 from knowledgeforge.core.models import (
     Chunk, Discovery, SearchResult, SearchResponse, IngestResult, ProjectInfo,
@@ -512,7 +512,11 @@ class KnowledgeForgeEngine:
         surface: str = "cli",
         tool: str = "search",
     ) -> SearchResponse:
-        """Hybrid search (vector + BM25) with weighted fusion."""
+        """Hybrid search with global rank fusion and independent evidence checks.
+
+        The minimum score filters the fused rank score. Cosine similarity and
+        response confidence describe relevance evidence separately.
+        """
         args = {
             "max_results": max_results, "min_score_threshold": min_score_threshold,
             "collections": collections, "tags": tags, "language": language,
@@ -601,10 +605,17 @@ class KnowledgeForgeEngine:
             event["n_candidates"] = len({
                 (hit["collection"], hit["chunk_id"]) for hit in vector_hits + keyword_hits
             })
+            try:
+                weights, query_idf = self.keyword_index.informative_term_weights(terms(query), cfg.search_rescue_max_df_fraction)
+            except Exception as exc:
+                event["errors_json"].append({"leg": "keyword", "collections": collections,
+                                             "type": type(exc).__name__})
+                logger.warning("Keyword evidence lookup failed: %s", exc)
+                weights, query_idf = {}, 0.0
             parameters = RankingParameters(
                 query=query, k=cfg.search_rrf_k, vector_weight=cfg.search_vector_weight,
                 keyword_weight=cfg.search_keyword_weight, min_cosine=cfg.search_min_cosine,
-                min_matched_terms=cfg.search_min_matched_terms,
+                informative_weights=weights, query_idf=query_idf, min_idf_share=cfg.search_rescue_min_idf_share,
             )
             ranked = fuse(vector_hits, keyword_hits, parameters)
             eligible = self._collapse_search_hits(ranked, min_score_threshold)
@@ -628,7 +639,7 @@ class KnowledgeForgeEngine:
             return SearchResponse(
                 query=query, results=results, total_results=len(eligible),
                 search_time_ms=round(search_time, 2),
-                confidence=self._search_confidence(query, results),
+                confidence=self._search_confidence(results, weights, query_idf),
             )
 
     def _rankable_hits(self, hits: list[dict]) -> list[dict]:
@@ -655,30 +666,32 @@ class KnowledgeForgeEngine:
         return active
 
     def _collapse_search_hits(self, hits: list[dict], min_score: float) -> list[dict]:
-        eligible, titles, files = [], set(), Counter()
+        eligible, titles, files, contents = [], set(), Counter(), set()
         for hit in hits:
             if hit["score"] < min_score:
                 continue
             metadata = hit["metadata"]
             title = " ".join(str(metadata.get("title") or "").casefold().split())
             path = metadata.get("file_path") or metadata.get("source_file")
-            if title and title in titles:
+            content = " ".join(hit["content"].casefold().split())
+            if content in contents or (title and title in titles):
                 continue
             if path and files[path] >= self.config.search_max_chunks_per_file:
                 continue
             eligible.append(hit)
+            contents.add(content)
             if path:
                 files[path] += 1
             if title:
                 titles.add(title)
         return eligible
 
-    def _search_confidence(self, query: str, results: list[SearchResult]) -> str:
+    def _search_confidence(self, results: list[SearchResult], weights: dict[str, float], query_idf: float) -> str:
         if not results:
             return "low"
         first = results[0]
         cosine = first.similarity if first.similarity is not None else -1
-        coverage = len(first.matched_terms) / max(1, len(terms(query)))
+        coverage = informative_share(first.matched_terms, weights, query_idf)
         if cosine >= self.config.search_high_cosine and coverage >= self.config.search_high_term_coverage:
             return "high"
         if cosine >= self.config.search_min_cosine or coverage >= self.config.search_high_term_coverage:

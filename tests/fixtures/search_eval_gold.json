@@ -77,6 +77,19 @@
         ],
         "reason": "Gives prior web-client architecture and release context for the surface bundled by Electron.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_3d119126-6a9d-457e-9363-092f0dfefd28"
+        ],
+        "grade": 0,
+        "reason": "Same project, different subject: admin console redesign mockups, nothing on the Windows Electron client or sign-in.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -313,6 +326,19 @@
         ],
         "reason": "Describes a related hand-back allocation wedge with devices idle after an account returns to pending.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_7df9b339-a73b-49d8-b887-94476db1d080"
+        ],
+        "grade": 1,
+        "reason": "Describes the live coordinator-to-remote-placer allocation and claim path that the lease/assignment question sits in; not the self-fence behaviour itself.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -436,6 +462,19 @@
         ],
         "reason": "Identifies an earlier supply truncation case that left unpinned work waiting.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_c61afb28-b0a8-414c-854e-5a34d9e1a247"
+        ],
+        "grade": 1,
+        "reason": "Per-stage dispatch timing schema added to measure slow pickup; instrumentation for the question, not the cause.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -487,6 +526,19 @@
         ],
         "reason": "Tracks the follow-up after the 960x540 garage reference reached stations.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_f16d7105-20a9-4e7a-a411-98981bbe1b3b"
+        ],
+        "grade": 1,
+        "reason": "Frame review of NAVIGATION_TIMEOUT cases with the 960x540 calibration gotcha that produces false screen identification; close to the question, GARAGEEDITOR case not confirmed in the text read.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -540,6 +592,32 @@
         ],
         "reason": "Measures upload time and link overhead on ls-asia0.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_583e7b3c-e9f3-45d3-b214-d7bfe8e28046"
+        ],
+        "grade": 1,
+        "reason": "Idle audit attributing stalls to upload_artifact timing out over the relay; covers the upload/latency half of the query, not _job_store_off_loop.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_5f2695b5-925c-40d2-b00a-7b1e4e382f75"
+        ],
+        "grade": 1,
+        "reason": "Measures primary-to-station round-trip latency as the cause of slow turns on ls-asia0; background for the latency part of the query.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -620,6 +698,19 @@
         ],
         "reason": "Explains the open-check dismissal budget and handling of a logon reconnect.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_aab9de33-639b-41b8-9718-5d5b0a44073d"
+        ],
+        "grade": 1,
+        "reason": "Generalised unplayed-account hand-back and reconnect rules in placer.py; same mechanism, not the RECONNECT_SKIPPED case specifically.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -791,6 +882,19 @@
         ],
         "reason": "Places the double-booking fix in the wider dispatch overhaul.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_453b5960-c0cd-4587-b894-607bb0a51660"
+        ],
+        "grade": 1,
+        "reason": "compute_allocation ordering and floors; the allocator the race question concerns, but nothing on double allocation or the claim race.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -950,6 +1054,19 @@
         ],
         "reason": "Records the deployed release that included device-type sync changes.",
         "grade": 1
+      },
+      {
+        "key": [
+          "codebase",
+          "1e838d342bbe8e0f"
+        ],
+        "grade": 1,
+        "reason": "Code from the device-type sync module named in the query; a configuration guard only.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -1053,6 +1170,19 @@
         ],
         "reason": "Explains a separate issue that blocked the Gazette edition close gate.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_95e47c98-7b74-48c7-873e-cf58c158c1ab"
+        ],
+        "grade": 1,
+        "reason": "Same pipeline and the AUTO_PUBLISH_BLOCKED state, but about reissuing a published edition, not the containment gate.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -1361,6 +1491,19 @@
         ],
         "reason": "Records disable-readiness checks and the scope of the legacy-key toggle.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_c7d96dfa-2934-4b31-8353-970111847b66"
+        ],
+        "grade": 1,
+        "reason": "One backend's switch to its own sb_secret key with a deployment gotcha; an instance of the rotation, not the overall procedure.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },
@@ -1437,6 +1580,19 @@
         ],
         "reason": "Explains why protobuf input must preserve part mounting angles.",
         "grade": 1
+      },
+      {
+        "key": [
+          "discoveries",
+          "discovery_8eb5ccc5-e2b6-409c-b8b9-0178e6ab3de3"
+        ],
+        "grade": 2,
+        "reason": "States that battlesim runs battles on the vendored standalone cats-sim engine with the pure model as fallback: answers the query.",
+        "judged_by": "planner",
+        "judged_at": "M3",
+        "pools": [
+          "M3 top three"
+        ]
       }
     ]
   },

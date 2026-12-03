@@ -163,7 +163,7 @@ Design
 - Keyword leg: one FTS query across the selected collections (`collection IN (...)`), ordered by BM25, so scores are comparable across collections.
 - Fusion: weighted reciprocal rank fusion over the two global rankings (`k = 60`), times a soft trust factor `0.85 + 0.15 × trust` so trust breaks ties.
 - Returned per result: `score` (fused, normalised to 0 to 1), `similarity` (cosine), `matched_terms` (query terms present).
-- Relevance floor replaces the dead threshold: drop a result with cosine below `search_min_cosine` and fewer than `search_min_matched_terms` matched terms. Both values are calibrated on the gold set.
+- Relevance floor replaces the dead threshold: below `search_min_cosine`, a result must match at least `search_rescue_min_idf_share` of the full query’s IDF mass through informative matches. Term rarity is computed from FTS document frequency and bounded by `search_rescue_max_df_fraction`. Tune the lexical fallback on even no-answer and even gold queries.
 - Response-level `confidence: high | medium | low` from top cosine and term coverage.
 - All weights and limits live in config.
 
@@ -172,8 +172,8 @@ To do
 - [x] Add a global BM25 query to `KeywordIndex` (multi-collection, project filter in SQL).
 - [x] Rewrite `engine.search()` to use the two legs and `fuse()`; keep the public signature and the `n_results` / `min_score` aliases.
 - [x] Project filter push-down: add a lowercased `project_norm` metadata field at write time, dry-run and backfill the eval corpus by metadata update (no re-embedding), and filter in the vector query. Live migration requires GO.
-- [x] Calibrate `search_min_cosine` and `search_min_matched_terms` on the even-indexed gold queries: keep at least 95% of gold notes. Report even and odd gold measures and one-step sensitivity.
-- [x] Collapse duplicates: at most 2 chunks per file, and one result per identical normalised title.
+- [x] Calibrate the cosine threshold on even gold queries and the lexical IDF fallback on even no-answer and even gold queries. Keep all original grade-2 notes and report both halves and sensitivity.
+- [x] Collapse duplicates: at most 2 chunks per file, one result per identical normalised title, and one result per identical normalised content.
 - [x] Unit tests built from recorded audit cases:
   - a one-row collection with a weak match does not reach the top 3;
   - "remote-play TURN coturn relay" ranks a remote-play TURN note first;
@@ -187,7 +187,7 @@ Acceptance criteria (eval through the real code path)
 - Identifier recall@6 at least 26/28 (baseline 13/28).
 - Lone runbook or fact in top 3 for at most 2 of 26 unfiltered queries (baseline 19).
 - Gold MRR and nDCG are at least M2’s and no gold query loses more than 2 ranks.
-- At least 3 of the 70 replayed queries return fewer than `max_results` results (baseline: none trimmed by score).
+- On the 20 no-answer probes, mean result count is at most 1.0, no query returns more than 3, and every response reports low confidence. All original grade-2 notes must survive the floor. Gold MRR, recall@6 and nDCG must stay within 0.02 of the rejudged M3 revision 1 reference.
 - A project-filtered code query returns code from that project when the project is indexed.
 - Eval search time with cached embeddings at p50 and p90 is no worse than baseline +20%. Judge live latency from the query log after deployment, with embedding time reported separately.
 - Existing tests pass; REST `/api/v1/search` response shape is unchanged apart from added fields.

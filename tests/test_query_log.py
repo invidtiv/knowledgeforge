@@ -57,15 +57,16 @@ def test_log_captures_independent_leg_failures(engine, monkeypatch):
 
     monkeypatch.setattr(engine.store, "query", fail_vector)
     monkeypatch.setattr(engine.keyword_index, "search_global", fail_keyword)
-    assert not engine.search("telemetry", collections=["facts"]).results
+    assert not engine.search("telemetry", collections=["facts", "runbooks"]).results
     row, = engine.query_log.events()
     assert row["embed_ms"] > 0
     assert row["latency_ms"] >= row["embed_ms"]
     assert row["errors_json"] == [
         {"collection": "facts", "leg": "vector", "type": "RuntimeError"},
-        {"collections": ["facts"], "leg": "keyword", "type": "OperationalError"},
+        {"collection": "runbooks", "leg": "vector", "type": "RuntimeError"},
+        {"collections": ["facts", "runbooks"], "leg": "keyword", "type": "OperationalError"},
     ]
-    assert engine.query_log.stats(7)["errors_by_collection"] == {"facts": 2}
+    assert engine.query_log.stats(7)["errors_by_collection"] == {"facts": 2, "runbooks": 2}
 
 
 def test_read_only_log_fails_open_with_one_warning(engine, caplog):

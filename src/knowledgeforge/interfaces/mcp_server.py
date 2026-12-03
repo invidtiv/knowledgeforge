@@ -48,7 +48,7 @@ def search_knowledge(
         tags: Comma-separated tags to filter by (optional, Obsidian docs only)
         language: Programming language filter (optional, code only)
         max_results: Number of snippets to return (default: 6)
-        min_score_threshold: Minimum fused relevance score (default: 0.35)
+        min_score_threshold: Minimum rank-fusion score (default: 0.35)
         n_results: Backward-compatible alias for max_results
     """
     engine = get_engine()

@@ -380,7 +380,7 @@ responses, and zero errors on all legs and collections. Engine p50/p90
 was 1.369/6.199 s and embedding p50/p90 was 0.722/0.858 s. M3 has not
 been deployed.
 
-To reproduce from the worktree, use the same explicit eval config and
+To reproduce revision 1 at `ab78498`, use the same explicit eval config and
 reset/reconcile steps from M2. Then run:
 
 ```bash
@@ -396,3 +396,89 @@ Final verification after guarding malformed legacy keyword metadata passed
 and the trimming miss. Its search p50/p90 was 0.395/0.779 s with embedding
 cache p50/p90 1.95/2.47 µs and zero failed legs. The output is
 `m3-final-verified.json`.
+
+## M3 revision 2 — informative lexical evidence and adjudication
+
+The planner graded the 12 unjudged top-three results from revision 1.
+The fixture adds those judgments with `judged_by: planner`: one grade 2,
+ten grade 1 and one grade 0. No new evaluation labels were inferred from
+the revision 2 outputs. The original 46 grade-2 notes and the new
+grade-2 note all survived the revision 2 floor.
+
+The initial revision 2 candidate divided by rare-term IDF mass alone.
+It passed all 10 even probes, then returned 11 results across two vague
+odd probes, both at medium confidence. Ordinary terms were omitted from
+the denominator, so a single unusual word could contribute 100% of
+the mass. The corrected measure divides matched rare-term IDF by the
+full query's IDF mass. It was recalibrated only on the even probes and
+even gold queries. Final settings are a 1% document-frequency limit
+(with an eight-document minimum) and 25% of total IDF mass. The cosine
+threshold and fusion settings are unchanged. Identical normalized
+content now collapses across files.
+
+At the selected setting, the even negative probes returned zero and all
+22 even grade-2 notes survived. Both objectives held with a rarity limit
+of 0.5%, and keeping 1% while reducing coverage to 15% produced 1.8
+results per even probe with a maximum of six. The full calibration grid
+and the two additional lower neighbors are in
+`m3-floor-final-calibration.json` and `m3-floor-final-lower-neighbors.json`.
+Thresholds were frozen before the final split was scored.
+
+| No-answer probes | Revision 1 mean / max | Revision 2 mean / max | Revision 2 confidence |
+|---|---:|---:|---|
+| Even calibration (n=10) | 2.4 / 6 | 0 / 0 | 10 low |
+| Odd held-out (n=10) | 2.3 / 6 | 0 / 0 | 10 low |
+| Overall (n=20) | 2.35 / 6 | 0 / 0 | 20 low |
+
+| Measure | M3 revision 1, rejudged | M3 revision 2 |
+|---|---:|---:|
+| On-topic@5 (105 fixed slots) | 86/105 (0.819) | 83/105 (0.790) |
+| Identifier recall@6 | 28/28 | 28/28 |
+| Fact/runbook in top 3 | 0/26 | 0/26 |
+| Gold MRR@6 | 0.960 | 0.960 |
+| Gold recall@3 | 0.867 | 0.867 |
+| Gold recall@6 | 0.967 | 0.967 |
+| Graded nDCG@6 | 0.889 | 0.885 |
+| Real-query result slots filled | 414/420 | 400/420 |
+| Real queries returning fewer than six | 1 | 6 |
+| Search seconds p50 / p90 | 0.413 / 0.740 | 0.380 / 0.599 |
+
+| Rejudged M3 revision 2 cohort | MRR@6 | Recall@3 | Recall@6 | nDCG@6 |
+|---|---:|---:|---:|---:|
+| Even (n=12) | 1.000 | 0.875 | 0.931 | 0.886 |
+| Odd (n=13) | 0.923 | 0.859 | 1.000 | 0.885 |
+
+The fixed-slot on-topic gate missed by one topical slot. Only queries 2
+and 64 changed their on-topic count, losing one and two topical results
+respectively. Across the 101 returned top-five slots for applicable
+queries, 83 were topical. This diagnostic leaves the specified 105-slot
+gate unchanged. Thresholds were left unchanged after seeing the final
+results.
+
+The private comparison file `m3-rev2-dropped.json` records 46 removed
+real-query results and 47 removed no-answer results, including their
+query, key, cosine, matched terms and text. The real-query lists gained
+32 replacement results, for a net reduction of 14 slots. All results
+listed as removed were absent from the revised lists before applying
+the rank-score minimum and duplicate collapse.
+
+The 100-test suite passed, including rank-score threshold behavior,
+content deduplication, full-query IDF coverage and per-collection
+attribution of global keyword failures. The full replay had zero
+failed legs and cached embedding p50/p90 of 1.90/2.41 µs. The frozen
+snapshot manifest matched after the eval. No revision 2 live changes
+were made. Live since M2 at this check: three searches, no empty
+responses, no failed legs or collections, engine p50/p90 1.369/6.199 s,
+embedding p50/p90 0.722/0.858 s.
+
+For revision 2, reset the frozen corpus, run the M2 reconcile and M3
+`index normalize-projects` migrations with the explicit eval config,
+then run the commands below. The private cache contains the configured
+provider's 1,536-dimensional embeddings for all 90 queries.
+
+```bash
+"$python" scripts/search_eval/floor_eval.py --calibrate --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m3-floor-final-calibration.json"
+"$python" scripts/search_eval/floor_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m3-floor-after.json"
+"$python" "$audit/m3-rev2-compare.py"
+"$python" scripts/search_eval/run_eval.py --cache "$audit/emb-cache-m3-negatives.json" --output "$audit/m3-rev2-final-verified.json"
+```

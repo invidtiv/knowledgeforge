@@ -56,8 +56,17 @@ Search across all indexed documents, code, and discoveries.
 - `language` (string, optional) - Language filter (codebase collection)
 - `category` (string, optional) - Category filter (discoveries/conversations)
 - `confirmed_only` (boolean, optional, default: `false`) - Confirmed discoveries only
-- `n_results` (integer, optional, default: 5) - Number of results to return
-- `min_score` (number, optional, default: 0.0) - Minimum relevance score (0-1)
+- `max_results` (integer, optional, default: 6) - Number of results to return. `n_results` is an alias.
+- `min_score_threshold` (number, optional, default: 0.35) - Minimum normalized rank-fusion score (0–1). `min_score` is an alias.
+
+`score` is the weighted rank-fusion score used for ordering. With the default
+weights and both retrieval legs returning candidates, the default minimum
+acts as a rank cutoff, roughly beyond rank 17 for vector-only results and
+rank 34 for keyword-only results. Trust and contribution from both legs
+affect the cutoff. `similarity` gives cosine evidence when a vector hit was
+retrieved and is null for a keyword-only hit. `matched_terms` lists query
+terms present in the returned text. Response-level `confidence` reflects
+cosine and informative lexical evidence.
 
 **Response:**
 ```json
@@ -67,6 +76,8 @@ Search across all indexed documents, code, and discoveries.
     {
       "content": "Authentication is handled by OAuth2 flow...",
       "score": 0.766,
+      "similarity": 0.72,
+      "matched_terms": ["authentication", "implementation"],
       "metadata": {
         "source_file": "src/auth.py",
         "project_name": "my-app",
@@ -76,6 +87,7 @@ Search across all indexed documents, code, and discoveries.
     }
   ],
   "total_results": 1,
+  "confidence": "high",
   "search_time_ms": 123.4
 }
 ```

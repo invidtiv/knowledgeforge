@@ -98,7 +98,7 @@ def percentile90(values):
     return sorted(values)[min(len(values) - 1, int(len(values) * 0.9))]
 
 
-def evaluate(engine, queries, cache, pools, excluded, *, replay=None):
+def evaluate(engine, queries, cache, pools, excluded):
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
@@ -125,14 +125,8 @@ def evaluate(engine, queries, cache, pools, excluded, *, replay=None):
 
     def track_vector(*args, **kwargs):
         col = kwargs["collection"]
-        key = (query, col)
         start = perf_counter()
-        if replay is not None and key in replay:
-            raw = replay[key]
-        else:
-            raw = raw_vector(*args, **kwargs)
-            if replay is not None:
-                replay[key] = raw
+        raw = raw_vector(*args, **kwargs)
         vector_timings[col] = perf_counter() - start
         if raw.get("ids"):
             vector.extend(
@@ -143,14 +137,8 @@ def evaluate(engine, queries, cache, pools, excluded, *, replay=None):
         return raw
 
     def track_keyword(*args, **kwargs):
-        key = (query, None)
         start = perf_counter()
-        if replay is not None and key in replay:
-            raw = replay[key]
-        else:
-            raw = raw_keyword(*args, **kwargs)
-            if replay is not None:
-                replay[key] = raw
+        raw = raw_keyword(*args, **kwargs)
         keyword_timings.append(perf_counter() - start)
         keyword.extend(
             (item["bm25"], (item["collection"], item["chunk_id"]),
@@ -290,81 +278,12 @@ def gold_outcomes(rows, gold):
     return outcomes
 
 
-def calibrate(engine, queries, cache, excluded, gold):
-    """Select settings using only gold queries with even fixture indices."""
-    even = {label["index"] for label in gold if label["index"] % 2 == 0}
-    subset = [(index, query) for index, query in queries if index in even]
-    candidate_cache, trials = {}, {}
-    config = engine.config
-    # Fixed starting point from the pre-calibration design.
-    current = (0.45, 2, 0.55)
-
-    def test(settings):
-        if settings not in trials:
-            config.search_min_cosine, config.search_min_matched_terms, config.search_vector_weight = settings
-            config.search_keyword_weight = 1 - config.search_vector_weight
-            rows = evaluate(engine, subset, cache, False, excluded, replay=candidate_cache)
-            scores = {key: value for key, value in summarize(rows, gold).items() if key.startswith("gold_")}
-            # Count labelled candidates that survive the relevance floor independently of rank.
-            from knowledgeforge.core.ranking import terms
-            labels = {label["index"]: {tuple(note["key"]) for note in label["notes"] if note["grade"] == 2}
-                      for label in gold}
-            kept = possible = 0
-            for row in rows:
-                text = terms(row["query"])
-                required = min(settings[1], max(1, len(text)))
-                candidates = {}
-                for (query, collection), payload in candidate_cache.items():
-                    if query != row["query"]:
-                        continue
-                    if collection is None:
-                        for item in payload:
-                            candidates.setdefault((item["collection"], item["chunk_id"]),
-                                                  (None, terms(item["content"])))
-                    elif payload.get("ids"):
-                        for cid, doc, distance in zip(payload["ids"][0], payload["documents"][0],
-                                                      payload["distances"][0]):
-                            candidates[collection, cid] = (1 - distance, terms(doc or ""))
-                for key in labels[row["index"]] & candidates.keys():
-                    cosine, matched = candidates[key]
-                    possible += 1
-                    kept += (cosine is not None and cosine >= settings[0]) or len(text & matched) >= required
-            scores["floor_kept"] = kept
-            scores["floor_available"] = possible
-            trials[settings] = scores
-        return trials[settings]
-
-    def merit(settings):
-        scores = test(settings)
-        keep = scores["floor_kept"] / max(1, scores["floor_available"])
-        return keep >= 0.95, scores["gold_ndcg_at_6"], scores["gold_mrr_at_6"]
-
-    def neighbors(center, dimension, step):
-        for delta in (-step, 0, step):
-            settings = list(center)
-            settings[dimension] = (int(settings[dimension] + delta) if dimension == 1
-                                   else round(settings[dimension] + delta, 2))
-            if dimension != 1 or settings[dimension] >= 1:
-                yield tuple(settings)
-
-    for dimension, step in enumerate((0.05, 1, 0.10)):
-        current = max(neighbors(current, dimension, step), key=lambda trial: (merit(trial), trial == current))
-    sensitivity = [
-        {"settings": settings, "metrics": test(settings)}
-        for dimension, step in enumerate((0.05, 1, 0.10))
-        for settings in neighbors(current, dimension, step)
-    ]
-    return {"selected": current, "sensitivity": sensitivity,
-            "trials": [{"settings": settings, "metrics": metrics} for settings, metrics in trials.items()]}
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=CORPUS)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pools", action="store_true")
-    parser.add_argument("--calibrate", action="store_true")
     parser.add_argument("--unjudged", type=Path)
     args = parser.parse_args()
     try:
@@ -398,13 +317,6 @@ def main():
     excluded = {(collection, key)
                 for collection, keys in json.loads((path / PRUNED).read_text()).items()
                 for key in keys}
-    if args.calibrate:
-        report = calibrate(engine, queries, model_cache, excluded, gold)
-        args.output.write_text(json.dumps(report, indent=2))
-        args.cache.write_text(json.dumps(cache))
-        print(json.dumps(report["selected"]))
-        verify()
-        return
     rows = evaluate(engine, queries, model_cache, args.pools, excluded)
     metrics = summarize(rows, gold) if not args.pools else {}
     metrics["excluded_corpus_notes"] = len(excluded)

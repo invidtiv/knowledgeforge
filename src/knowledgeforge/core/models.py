@@ -120,9 +120,9 @@ class Chunk(BaseModel):
 
 
 class SearchResult(BaseModel):
-    """A single search result from ChromaDB."""
+    """One result. Hybrid scores order ranks; similarity holds cosine evidence."""
     content: str
-    score: float                       # 0-1 higher=better
+    score: float                       # For hybrid search, normalized rank-fusion score
     metadata: dict
     collection: str                    # docs, code, or discoveries
     similarity: float | None = None
@@ -130,7 +130,7 @@ class SearchResult(BaseModel):
 
 
 class SearchResponse(BaseModel):
-    """Complete search response with all results."""
+    """Search results and a separate response-level confidence assessment."""
     query: str
     results: list[SearchResult]
     total_results: int

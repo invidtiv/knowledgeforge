@@ -1,0 +1,102 @@
+[
+  {
+    "project": null,
+    "query": "kubernetes helm chart ingress nginx annotations",
+    "kind": "off-domain"
+  },
+  {
+    "project": null,
+    "query": "sourdough starter hydration ratio feeding schedule",
+    "kind": "off-domain"
+  },
+  {
+    "project": null,
+    "query": "iOS SwiftUI NavigationStack deep link handling",
+    "kind": "off-domain"
+  },
+  {
+    "project": null,
+    "query": "Terraform AWS VPC peering route tables",
+    "kind": "off-domain"
+  },
+  {
+    "project": null,
+    "query": "Unity shader graph dissolve effect",
+    "kind": "off-domain"
+  },
+  {
+    "project": null,
+    "query": "income tax deduction home office rules",
+    "kind": "off-domain"
+  },
+  {
+    "project": null,
+    "query": "Rust tokio select cancellation safety",
+    "kind": "off-domain"
+  },
+  {
+    "project": "fill-map",
+    "query": "stripe webhook signature verification",
+    "kind": "right-project-absent-topic"
+  },
+  {
+    "project": "remote-play",
+    "query": "billing invoice PDF export",
+    "kind": "right-project-absent-topic"
+  },
+  {
+    "project": "bschat",
+    "query": "message retention policy",
+    "kind": "project-without-notes"
+  },
+  {
+    "project": null,
+    "query": "how to fix the error in the config file",
+    "kind": "vague"
+  },
+  {
+    "query": "Air fryer frozen dumplings cook temperature",
+    "project": null,
+    "kind": "off-domain"
+  },
+  {
+    "query": "University tuition payment installment application",
+    "project": null,
+    "kind": "off-domain"
+  },
+  {
+    "query": "OpenTelemetry collector sampling pipeline configuration",
+    "project": "bsgazette",
+    "kind": "right-project-absent-topic"
+  },
+  {
+    "query": "SAML identity provider certificate rollover",
+    "project": "bskillcount",
+    "kind": "right-project-absent-topic"
+  },
+  {
+    "query": "Three dimensional printer firmware bed mesh calibration",
+    "project": "fill-map",
+    "kind": "right-project-absent-topic"
+  },
+  {
+    "query": "what should I do about this problem",
+    "project": null,
+    "kind": "vague"
+  },
+  {
+    "query": "how do we make the system work again",
+    "project": null,
+    "kind": "vague"
+  },
+  {
+    "query": "what happened with the change we made",
+    "project": null,
+    "kind": "vague"
+  },
+  {
+    "query": "please explain the next steps for this issue",
+    "project": null,
+    "kind": "vague"
+  }
+]
