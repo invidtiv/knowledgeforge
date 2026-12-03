@@ -15,7 +15,7 @@ from starlette.concurrency import run_in_threadpool
 from knowledgeforge.bridges.ob1_bridge import OB1Bridge
 from knowledgeforge.config import KnowledgeForgeConfig
 from knowledgeforge.core.engine import KnowledgeForgeEngine
-from knowledgeforge.interfaces.index_health import HEALTH_REFRESH_SECONDS, check_index_health
+from knowledgeforge.interfaces.index_health import HEALTH_REFRESH_SECONDS, VECTOR_REFRESH_SECONDS, check_index_health, check_vector_health
 from knowledgeforge.core.models import (
     SearchResponse,
     SearchSnippet,
@@ -227,19 +227,33 @@ class OB1ImportRequest(BaseModel):
 
 
 async def _refresh_index_health(app: FastAPI, engine: KnowledgeForgeEngine):
+    vectors = {}
+    vector_due = 0.0
     while True:
-        await asyncio.sleep(HEALTH_REFRESH_SECONDS)
-        app.state.index_health = await run_in_threadpool(check_index_health, engine)
+        started = time.monotonic()
+        snapshot = await run_in_threadpool(check_index_health, engine)
+        if started >= vector_due and snapshot["collection_parity"]:
+            if app.state.index_health["status"] == "warming":
+                app.state.index_health = {**snapshot, "status": "warming", "vector_self_test": {}}
+            vectors = await run_in_threadpool(check_vector_health, engine, snapshot["collection_parity"])
+            vector_due = started + VECTOR_REFRESH_SECONDS
+        if any(result["status"] == "error" for result in vectors.values()):
+            snapshot["status"] = "degraded"
+        app.state.index_health = {**snapshot, "vector_self_test": vectors}
+        await asyncio.sleep(max(0, started + HEALTH_REFRESH_SECONDS - time.monotonic()))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Warm the indexes before accepting calls, then sample health periodically."""
+    """Serve requests while the background sampler warms vector indexes."""
     logger.info("KnowledgeForge REST API starting...")
     app.state.write_lock = asyncio.Lock()
     app.state.last_ingest_at = None
+    app.state.index_health = {
+        "status": "warming", "checked_at": None, "collection_parity": {},
+        "vector_self_test": {}, "last_successful_ingest_at": None, "search_errors_last_hour": None,
+    }
     engine = await run_in_threadpool(get_engine)
-    app.state.index_health = await run_in_threadpool(check_index_health, engine)
     health_refresh = asyncio.create_task(_refresh_index_health(app, engine))
     try:
         yield

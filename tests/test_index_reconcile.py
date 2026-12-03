@@ -1,3 +1,6 @@
+import time
+from threading import Event
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -53,6 +56,40 @@ def test_semantic_lifecycle_updates_keyword_rows(engine):
     assert engine.store.collection_ids(collection) == engine.keyword_index.collection_ids(collection)
 
 
+def _completed_health(client):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        health = client.get("/api/v1/health").json()
+        if health["status"] != "warming":
+            return health
+        time.sleep(0.01)
+    raise AssertionError("Health sample did not finish")
+
+
+def test_search_is_available_during_warmup(engine, monkeypatch):
+    release = Event()
+    started = Event()
+    collection = engine.config.discoveries_collection
+    engine.store_discovery("warmupneedle")
+    monkeypatch.setattr(rest_api, "_engine", engine)
+
+    def warmup(*args):
+        started.set()
+        assert release.wait(5)
+        return {collection: {"status": "ok"}}
+
+    monkeypatch.setattr(rest_api, "check_vector_health", warmup)
+    with TestClient(rest_api.app) as client:
+        try:
+            assert started.wait(2)
+            assert client.get("/api/v1/health").json()["status"] == "warming"
+            response = client.post("/api/v1/search", json={"query": "warmupneedle", "collections": [collection]})
+            assert response.status_code == 200 and response.json()["results"]
+        finally:
+            release.set()
+        assert _completed_health(client)["status"] == "ok"
+
+
 def test_reconcile_repairs_missing_and_orphans_and_health_reports_drift(engine, monkeypatch):
     collection = engine.config.discoveries_collection
     engine.store.add(collection, ["missing"], ["needle"], [[1.0, 0.0]], [{"status": "active"}])
@@ -64,7 +101,7 @@ def test_reconcile_repairs_missing_and_orphans_and_health_reports_drift(engine, 
     # Counts can match even when IDs differ; the explicit reconcile detects this.
     engine.keyword_index.delete_by_ids(collection, ["orphan"])
     with TestClient(rest_api.app) as client:
-        first = client.get("/api/v1/health").json()
+        first = _completed_health(client)
         assert first["status"] == "degraded"
         assert first["vector_self_test"][collection]["status"] == "ok"
         engine.keyword_index.upsert_chunks(collection, ["orphan"], ["orphan"], [{}])
@@ -76,7 +113,7 @@ def test_reconcile_repairs_missing_and_orphans_and_health_reports_drift(engine, 
         assert cached["checked_at"] == first["checked_at"]
 
     with TestClient(rest_api.app) as client:
-        assert client.get("/api/v1/health").json()["status"] == "ok"
+        assert _completed_health(client)["status"] == "ok"
         parity = client.get("/api/v1/stats").json()["collection_parity"]
         assert parity[collection] == {"vector_count": 1, "keyword_count": 1,
                                       "parity": "ok", "drift_fraction": 0.0}
@@ -102,7 +139,7 @@ def test_health_marks_vector_failure_and_skips_empty_collections(engine, monkeyp
 
     monkeypatch.setattr(engine.store, "self_test", self_test)
     with TestClient(rest_api.app) as client:
-        health = client.get("/api/v1/health").json()
+        health = _completed_health(client)
         assert health["status"] == "degraded"
         assert health["vector_self_test"][collection] == {"status": "error", "error": "RuntimeError"}
         assert health["vector_self_test"][engine.config.facts_collection] == {"status": "empty"}
@@ -130,7 +167,7 @@ def test_health_checks_every_project_filter_and_names_the_failure(engine, monkey
     monkeypatch.setattr(rest_api, "_engine", engine)
     with TestClient(rest_api.app) as client:
         for _ in range(2):
-            snapshot = client.get("/api/v1/health").json()
+            snapshot = _completed_health(client)
             assert snapshot["status"] == "degraded"
             assert snapshot["vector_self_test"][collection] == {
                 "status": "error", "failing_projects": {"second": "RuntimeError"},

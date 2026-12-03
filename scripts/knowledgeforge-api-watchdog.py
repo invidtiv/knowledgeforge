@@ -24,6 +24,11 @@ def check_health(url):
     status = payload.get("status") if isinstance(payload, dict) else None
     if status == "ok":
         return "ok", "KnowledgeForge API health ok"
+    if status == "warming":
+        uptime = payload.get("uptime_seconds")
+        if isinstance(uptime, (int, float)) and 0 <= uptime < 600:
+            return "warming", "KnowledgeForge API health warming"
+        return "unavailable", "KnowledgeForge API warm-up exceeded its health deadline"
     if status != "degraded":
         return "unavailable", "KnowledgeForge API health returned an unexpected status"
 
@@ -41,6 +46,8 @@ def check_health(url):
 
 
 def journal_health(path, status, message):
+    if status == "warming":
+        return
     try:
         previous = json.loads(path.read_text())
     except (OSError, ValueError):
@@ -65,7 +72,7 @@ def main():
     if args.check:
         status, message = check_health(args.url)
         print(message)
-        return 0 if status == "ok" else 1
+        return 0 if status in {"ok", "warming"} else 1
 
     service = "knowledgeforge-api.service"
     if subprocess.run(["systemctl", "--user", "is-active", "--quiet", service]).returncode:

@@ -278,7 +278,7 @@ def test_slow_write_leaves_search_and_health_responsive(engine, monkeypatch):
         before = time.monotonic()
         health = client.get("/api/v1/health")
         assert time.monotonic() - before < 0.3
-        assert health.json()["status"] == "ok"
+        assert health.json()["status"] in {"warming", "ok"}
 
         before = time.monotonic()
         client.post("/api/v1/search", json=args).raise_for_status()

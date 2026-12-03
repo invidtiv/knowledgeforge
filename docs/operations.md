@@ -360,18 +360,20 @@ single slow tool, while CPU contention still raises per-call latency.
 
 ## Cached index health and API watchdog
 
-The API warms enabled vector collections before accepting requests. It
-runs a query using a stored embedding and checks every distinct stored
-`project_norm` filter. Empty and keyword-only collections are reported
-without opening a vector segment. The snapshot refreshes after a
-60-second interval and lists the collection and project filters that
-failed. Health requests read that snapshot without acquiring the
-keyword-index lock. The last-hour error rate counts searches with at
-least one failed leg, including recovered fallback errors.
+The API accepts searches while it warms enabled vector collections
+in the background. Health remains `warming` until the first sample
+completes. The warm-up uses stored embeddings and checks every
+distinct `project_norm` filter. Empty and keyword-only collections
+are reported without opening a vector segment. Parity and last-hour
+telemetry refresh every 60 seconds. Filter checks refresh every ten
+minutes. Health serves the latest snapshot without acquiring the
+keyword-index lock. The error rate counts searches with at least one
+failed leg, including recovered fallback errors.
 
 When deployed, the watchdog's post-check starts an inactive API and
 records an unavailable or degraded health result in its journal.
-A running degraded API stays up. The same condition logs once, then
+A running degraded API stays up. Warm-up is healthy for ten minutes.
+The same degradation logs once, then
 at most hourly. Recovery writes one journal line. This uses the
 journal and the server-health report.
 

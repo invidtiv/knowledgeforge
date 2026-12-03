@@ -9,34 +9,38 @@ logger = logging.getLogger(__name__)
 HEALTH_REFRESH_SECONDS = 60
 
 
+VECTOR_REFRESH_SECONDS = 600
+
+
+def check_vector_health(engine: KnowledgeForgeEngine, parity: dict) -> dict:
+    vectors = {}
+    for collection, details in parity.items():
+        count = details["vector_count"]
+        if count is None:
+            vectors[collection] = {"status": "keyword_only"}
+        elif count == 0:
+            vectors[collection] = {"status": "empty"}
+        else:
+            try:
+                failures = engine.store.self_test(collection)
+                vectors[collection] = (
+                    {"status": "error", "failing_projects": failures} if failures else {"status": "ok"}
+                )
+            except Exception as exc:
+                logger.warning("Vector self-test failed for %s (%s)", collection, type(exc).__name__)
+                vectors[collection] = {"status": "error", "error": type(exc).__name__}
+    return vectors
+
+
 def check_index_health(engine: KnowledgeForgeEngine) -> dict:
     checked_at = datetime.now(timezone.utc)
     parity = {}
-    vectors = {}
     queue_last_success = None
     search_errors = None
     degraded = False
     try:
         parity = engine.get_index_parity()
         degraded = any(details["drift_fraction"] > 0.01 for details in parity.values())
-        for collection, details in parity.items():
-            vector_count = details["vector_count"]
-            if vector_count is None:
-                vectors[collection] = {"status": "keyword_only"}
-            elif vector_count == 0:
-                vectors[collection] = {"status": "empty"}
-            else:
-                try:
-                    failures = engine.store.self_test(collection)
-                    if failures:
-                        vectors[collection] = {"status": "error", "failing_projects": failures}
-                        degraded = True
-                    else:
-                        vectors[collection] = {"status": "ok"}
-                except Exception as exc:
-                    logger.warning("Vector self-test failed for %s (%s)", collection, type(exc).__name__)
-                    vectors[collection] = {"status": "error", "error": type(exc).__name__}
-                    degraded = True
     except Exception as exc:
         logger.warning("Index health check failed (%s)", type(exc).__name__)
         degraded = True
@@ -59,7 +63,6 @@ def check_index_health(engine: KnowledgeForgeEngine) -> dict:
         "status": "degraded" if degraded else "ok",
         "checked_at": checked_at,
         "collection_parity": parity,
-        "vector_self_test": vectors,
         "last_successful_ingest_at": queue_last_success,
         "search_errors_last_hour": search_errors,
     }
