@@ -31,16 +31,16 @@ The prototype of Phases 2 and 3 scored 0.85 and 28/28 on the first two rows. Scr
 |---|---|---|---|
 | D1 | Commit the 56 uncommitted paths on `master` as a baseline on a new branch | Yes; `bot_token` and `openaiapikeyknowledgeforge` are already git-ignored | Phase 0 |
 | D2 | Change the MCP `search_knowledge` return from a bare list to `{confidence, note, results}` | Yes; REST keeps its list and only gains fields | Phase 4 |
-| D3 | Which projects to index, and the project alias list | Draft in Phase 5 for approval | Phase 5 |
+| D3 | Which projects to index, and the project alias list | Owner approved the project list and map with TailAgent canonical | M4b, Phases 5b and 5d |
 | D4 | Re-enable the `documents` collection (12,450 chunks, currently off) | Keyword-only, after Phase 3, only if the eval does not regress | Phase 5 |
 | D5 | Build the reranker | Decide from Phase 4 numbers | Phase 6 |
 
 ## Execution protocol
 
 - D1 is complete at `c16410f` on `search-quality`. Develop and test in the worktree, use temporary data for tests, and commit one series per milestone. Leave origin reconciliation to the owner.
-- D2 approves the MCP object response. REST keeps its list shape. Under D3, send the draft project list and aliases for owner approval before migration or ingest. D4 approves testing documents as keyword-only after Phase 3 and keeping them if no eval measure regresses. D5 and Phase 6 remain pending.
+- D2 approves the MCP object response. REST keeps its list shape. D3 approves the project list and alias map. Existing aliases migrate under M4b after the frozen-corpus gates and a separate GO. The code rebuild follows the live single-owner cutover. D4 approves testing documents as keyword-only after Phase 3 and keeping them if no eval measure regresses. D5 and Phase 6 remain pending.
 - Preserve the Phase 0 rollback backup and evaluate against a frozen corpus derived from it. Dry-run migrations on the eval corpus and take a fresh dated backup before each live migration. Exclude notes created on or after 2026-12-03 from eval scoring. Hand-label the 25-query gold set from the baseline, keyword-only, and vector-only pools before inspecting new ranking output.
-- Report M0 through M4, then M5a, M5b and M5c–M5g to the planner's T3 thread. Include commits, checklist, acceptance evidence, eval results, tests, live changes and open decisions. End the turn and wait for GO, FIX or HOLD before advancing. Report a blocked gate with evidence.
+- Report M0 through M4, M4b, M5a, M5b and M5c–M5g to the planner's T3 thread. Include commits, checklist, acceptance evidence, eval results, tests, live changes and open decisions. End the turn and wait for GO, FIX or HOLD before advancing. Report a blocked gate with evidence.
 - Get the planner's explicit GO for live work. For an approved deployment, fast-forward local `master`, restart affected services, verify live behavior and report deployment evidence. Review the service changelog before service changes, and record operational changes in the machine AGENTS.md and changelog.
 - Check Open Skills before each phase and record non-obvious findings in KnowledgeForge.
 
@@ -229,6 +229,21 @@ Acceptance criteria
 
 ---
 
+## M4b: approved project aliases
+
+- [x] Get owner approval for the spelling map. `TailAgent` is canonical for
+  `agent-bridge-II` and `tailagent`.
+- [x] Dry-run and apply the map on a reset, reconciled and normalized frozen
+  corpus. Verify repeat migration reports no pending rows.
+- [x] Verify a former spelling retrieves records originally stored under
+  each spelling of that project. Verify the distinct project spelling
+  count falls by the approved aliases that actually occur across the
+  registry, keyword index and enabled vector collections. Disabled
+  document vectors stay outside this check.
+- [ ] Match M4 quality measures on the frozen corpus before requesting GO.
+- [ ] After GO, take fresh backups of the registry, keyword index and
+  vector store before applying the live migration.
+
 ## Phase 5: operations and index hygiene
 
 Purpose: the index stays correct and current without attention.
@@ -260,7 +275,7 @@ To do
 - [ ] Test: `bsbuilds/app.py` is watched; `.cache/x.json` and `node_modules/x.js` are not.
 
 5d. Coverage
-- [ ] Draft the project list for approval (D3). Candidates present on disk and absent from config: fill-map, fill-map-hub, remote-play, battlesim, battleintel, bsbuilds, bslink, bsgazette, bschat, bsclaim, thevault, agent-bridge-II. Remove ScraptRunBot.
+- [x] Get owner approval for the project list. Add fill-map, fill-map-hub, remote-play at `/home/bsdev/BS/remote-play/app`, battlesim, battleintel, bsbuilds, bslink, bsgazette, bsclaim, thevault and `/home/bsdev/BS/agent-bridge-II` under `TailAgent`. Remove ScraptRunBot and bsvmadminbot. Leave bschat out.
 - [ ] Use tracked files from `git ls-files` for Git project roots, then apply existing extension and ignore rules. Retain the filesystem scan for non-Git project roots. Dry-run chunk counts before ingesting through the existing queue.
 - [ ] Documents (D4): if approved, enable as keyword-only, run the eval, keep only if no measure regresses.
 
