@@ -98,7 +98,21 @@ def percentile90(values):
     return sorted(values)[min(len(values) - 1, int(len(values) * 0.9))]
 
 
+def assert_default_notes(engine, response, collections, **search_args):
+    note_collections = [name for name in collections if name != engine.config.code_collection]
+    explicit = engine.search(collections=note_collections, include_conversations=False, **search_args)
+    default_ids = [(hit.collection, hit.chunk_id) for hit in response.results
+                   if hit.collection != engine.config.code_collection]
+    explicit_ids = [(hit.collection, hit.chunk_id) for hit in explicit.results]
+    if default_ids != explicit_ids:
+        raise AssertionError(f"Default note ranking differs for {search_args!r}")
+    return explicit_ids
+
+
 def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False, default_collections=False):
+    from knowledgeforge.core.models import SearchKnowledgeResponse
+    from knowledgeforge.interfaces.mcp_server import _fit_search_payload
+
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
@@ -204,6 +218,7 @@ def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False, def
                             for key, _ in results[:3])
         row = dict(index=index, **item, topic=topic, identifiers=tokens, singleton=singleton,
                    keys=[key for key, _ in results], results=len(response.results),
+                   confidence=response.confidence,
                    search_seconds=elapsed, embedding_seconds=embed_elapsed,
                    vector_seconds=dict(vector_timings), keyword_seconds=sum(keyword_timings),
                    candidate_keys=sorted({key for _, key, _, _ in vector + keyword}),
@@ -227,6 +242,25 @@ def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False, def
         keyword_timings.clear()
         ranked_keys.clear()
         eligible_keys.clear()
+        if default_collections:
+            formatted = SearchKnowledgeResponse(
+                confidence=response.confidence, note=response.note,
+                results=[engine._format_search_snippet(hit) for hit in response.results],
+            )
+            fitted = _fit_search_payload(formatted, code_collection=cfg.code_collection)
+            row["response_chars"] = len(fitted.model_dump_json(indent=2))
+            if row["response_chars"] > 14_000:
+                raise AssertionError(f"Query {index} exceeds the MCP response budget")
+            row["note_keys"] = assert_default_notes(
+                engine, response, collections, query=query, project=filter_project,
+                max_results=20 if pools else 6,
+            )
+            vector.clear()
+            keyword.clear()
+            vector_timings.clear()
+            keyword_timings.clear()
+            ranked_keys.clear()
+            eligible_keys.clear()
     engine._collapse_search_hits = collapse
     engine.store.query = raw_vector
     engine.keyword_index.search_global = raw_keyword
@@ -253,6 +287,9 @@ def summarize(rows, gold):
         search_seconds_p50_p90=[median(elapsed), percentile90(elapsed)],
         embedding_seconds_p50_p90=[median(embedding), percentile90(embedding)],
     )
+    sizes = [row["response_chars"] for row in rows if "response_chars" in row]
+    if sizes:
+        metrics["response_chars_median_max"] = [median(sizes), max(sizes)]
     if gold:
         hits = defaultdict(list)
         indexed = {row["index"]: row for row in rows}
@@ -327,10 +364,10 @@ def main():
     queries = list(enumerate(json.loads((FIXTURES / "search_eval_queries.json").read_text())))
     gold_path = FIXTURES / "search_eval_gold.json"
     gold = json.loads(gold_path.read_text()) if gold_path.exists() and not args.pools else []
-    if gold and (sum(any(note["grade"] == 2 for note in label["notes"]) for label in gold) != 25
+    if gold and (sum(any(note["grade"] == 2 for note in label["notes"]) for label in gold) != 26
                  or len({label["index"] for label in gold}) != len(gold)
                  or any(not label["notes"] for label in gold)):
-        raise ValueError("Expected 25 distinct labelled gold queries with relevant notes")
+        raise ValueError("Expected 26 distinct labelled gold queries with relevant notes")
     cache = json.loads(args.cache.read_text()) if args.cache.exists() else {}
     model_cache = cache.setdefault(f"{config.embedding_provider}:{config.embedding_model}", {})
     excluded = {(collection, key)

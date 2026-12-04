@@ -545,7 +545,7 @@ class KnowledgeForgeEngine:
         cfg = self.config
         try:
             weights, query_idf = self.keyword_index.informative_term_weights(
-                terms(query), cfg.search_rescue_max_df_fraction,
+                terms(query), cfg.search_rescue_max_df_fraction, cfg.search_rescue_max_df_count,
             )
         except Exception as exc:
             event["errors_json"].append({"leg": "keyword", "collections": collections,
@@ -642,12 +642,24 @@ class KnowledgeForgeEngine:
                 name: self._build_keyword_filter(name, project, tags, language, category, confirmed_only)
                 for name in collections
             }
+            groups = [collections]
+            if default_collections:
+                groups = [
+                    [name for name in collections if name != cfg.code_collection],
+                    [name for name in collections if name == cfg.code_collection],
+                ]
+                groups = [group for group in groups if group]
+
             vector_hits = []
-            with ThreadPoolExecutor(max_workers=len(vector_collections) + 1) as executor:
-                keyword_job = executor.submit(
-                    self.keyword_index.search_global, query, keyword_filters,
-                    max(cfg.search_keyword_candidates, max_results), project=project,
-                )
+            with ThreadPoolExecutor(max_workers=len(vector_collections) + len(groups)) as executor:
+                keyword_jobs = [
+                    (group, executor.submit(
+                        self.keyword_index.search_global, query,
+                        {name: keyword_filters[name] for name in group},
+                        max(cfg.search_keyword_candidates, max_results), project=project,
+                    ))
+                    for group in groups
+                ]
                 vector_jobs = {
                     executor.submit(
                         self.store.query, collection=name, query_embedding=query_embedding,
@@ -688,22 +700,29 @@ class KnowledgeForgeEngine:
                                 "collection": name, "chunk_id": chunk_id, "content": content or "",
                                 "metadata": metadata or {}, "cosine": 1.0 - float(distance),
                             })
-                try:
-                    keyword_hits = keyword_job.result()
-                except Exception as exc:
-                    event["errors_json"].append({"leg": "keyword", "collections": collections,
-                                                 "type": type(exc).__name__})
-                    logger.warning("Global keyword search failed: %s", exc)
-                    keyword_hits = []
+                keyword_results = []
+                for group, job in keyword_jobs:
+                    try:
+                        keyword_results.append(job.result())
+                    except Exception as exc:
+                        event["errors_json"].append({"leg": "keyword", "collections": group,
+                                                     "type": type(exc).__name__})
+                        logger.warning("Keyword leg failed: %s", exc)
+                        keyword_results.append([])
 
-            vector_hits = self._rankable_hits(vector_hits)
-            keyword_hits = self._rankable_hits(keyword_hits)
-            event["n_candidates"] = len({
-                (hit["collection"], hit["chunk_id"]) for hit in vector_hits + keyword_hits
-            })
             parameters = self._ranking_parameters(query, event, collections)
-            ranked = fuse(vector_hits, keyword_hits, parameters)
-            eligible = self._collapse_search_hits(ranked, min_score_threshold)
+            eligible = []
+            candidates = set()
+            for group, keyword_hits in zip(groups, keyword_results):
+                group_vectors = self._rankable_hits(
+                    [hit for hit in vector_hits if hit["collection"] in group]
+                )
+                keyword_hits = self._rankable_hits(keyword_hits)
+                candidates.update((hit["collection"], hit["chunk_id"])
+                                  for hit in group_vectors + keyword_hits)
+                ranked = fuse(group_vectors, keyword_hits, parameters)
+                eligible.extend(self._collapse_search_hits(ranked, min_score_threshold))
+            event["n_candidates"] = len(candidates)
             if default_collections:
                 hits = self._select_default_search_hits(eligible, max_results)
             else:
@@ -725,7 +744,8 @@ class KnowledgeForgeEngine:
             logger.info("Hybrid search completed: query='%s...', results=%s, time=%.2fms",
                         sanitize_text(query)[:50], len(results), search_time)
             return SearchResponse(
-                query=query, results=results, total_results=len(eligible),
+                query=query, results=results,
+                total_results=len(results) if default_collections else len(eligible),
                 search_time_ms=round(search_time, 2),
                 confidence="low" if vector_unavailable else self._search_confidence(
                     results, parameters.informative_weights, parameters.query_idf,
@@ -735,18 +755,9 @@ class KnowledgeForgeEngine:
 
     def _select_default_search_hits(self, eligible: list[dict], limit: int) -> list[dict]:
         code_collection = self.config.code_collection
-        note_count = sum(hit["collection"] != code_collection for hit in eligible)
-        code_slots = max(self.config.search_default_code_limit, limit - note_count)
-        selected = []
-        for hit in eligible:
-            if len(selected) >= limit:
-                break
-            if hit["collection"] == code_collection:
-                if code_slots == 0:
-                    continue
-                code_slots -= 1
-            selected.append(hit)
-        return sorted(selected, key=lambda hit: hit["collection"] == code_collection)
+        notes = [hit for hit in eligible if hit["collection"] != code_collection]
+        code = [hit for hit in eligible if hit["collection"] == code_collection]
+        return notes[:limit] + code[:self.config.search_max_code_results]
 
     def _rankable_hits(self, hits: list[dict]) -> list[dict]:
         active = []
@@ -800,7 +811,9 @@ class KnowledgeForgeEngine:
         coverage = informative_share(first.matched_terms, weights, query_idf)
         if cosine >= self.config.search_high_cosine and coverage >= self.config.search_high_term_coverage:
             return "high"
-        if cosine >= self.config.search_min_cosine or coverage >= self.config.search_high_term_coverage:
+        if (cosine >= self.config.search_min_cosine and coverage > 0) or (
+            coverage >= self.config.search_high_term_coverage
+        ):
             return "medium"
         return "low"
 
