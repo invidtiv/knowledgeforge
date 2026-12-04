@@ -1,6 +1,6 @@
 # Search quality: implementation plan
 
-Status: approved 2026-12-03, in progress.
+Status: build and deployment accepted 2026-12-04. Three observation checks remain open.
 Source: read-only audit of 122 real `search_knowledge` calls (70 unique queries) from agent transcripts, Sep 12 to Dec 3, 2026.
 
 ## Goal
@@ -25,20 +25,32 @@ An agent that searches KnowledgeForge gets the stored note that answers its ques
 
 The prototype of Phases 2 and 3 scored 0.85 and 28/28 on the first two rows. Scripts: `/tmp/kf-audit` (throwaway, moved into the repo in Phase 0).
 
-## Decisions needed from the owner
+## Decisions taken
 
-| # | Decision | Recommendation | Blocks |
-|---|---|---|---|
-| D1 | Commit the 56 uncommitted paths on `master` as a baseline on a new branch | Yes; `bot_token` and `openaiapikeyknowledgeforge` are already git-ignored | Phase 0 |
-| D2 | Change the MCP `search_knowledge` return from a bare list to `{confidence, note, results}` | Yes; REST keeps its list and only gains fields | Phase 4 |
-| D3 | Which projects to index, and the project alias list | Owner approved the project list and map with TailAgent canonical | M4b, Phases 5b and 5d |
-| D4 | Re-enable the `documents` collection (12,450 chunks, currently off) | Closed. Keyword-only trial reduced recall@6 from 0.940 to 0.920 and nDCG from 0.798 to 0.791 | Phase 5 |
-| D5 | Build the reranker | Decide from Phase 4 numbers | Phase 6 |
+| Decision | Outcome |
+|---|---|
+| D1 | Commit the baseline on `search-quality` at `c16410f`. Preserve the snapshot and leave remote reconciliation to the owner. |
+| D2 | MCP returns `{confidence, note, results}`. REST search snippets retain their list shape. |
+| D3 | Index the approved project list and migrate approved aliases, with `TailAgent` canonical. |
+| D4 | Keep documents disabled. The keyword-only trial reduced recall@6 from 0.940 to 0.920 and nDCG from 0.798 to 0.791. Keep the existing keyword rows. |
+| D5 | Close the optional reranker without implementation. |
+| Ingestion | Use the same hash-based reconciliation for the rebuild and daily sweeps. The watcher shares the file replacement path. |
+| Tests | Exclude test paths and agent tooling in the scanner and watcher, with project overrides. |
+| Default search | Rank notes and code independently. Return up to six notes by default, then append up to two code results. Preserve the explicit collection limit. |
+| Languages | Add C# and Kotlin with method and owner context. Keep Dart and Kotlin scripts outside this rollout. |
+| Health alerts | Send sustained health changes to the existing owner chat through `@invidtivmcpauthbot`. Warming is silent, unavailable needs two failed checks, and persistent alerts repeat at most every six hours. |
+
+### Revised gates
+
+- **On-topic denominator.** Use returned slots to measure precision when the floor leaves empty slots. Keep the original fixed-slot measure alongside it. Project matching is a proxy for relevance.
+- **Alias count.** Count changed spellings across the registry, keyword index and enabled vector collections. Disabled documents are outside the vector migration and could retain legacy spellings.
+- **Vector size.** Report bytes and bytes per vector against a ceiling of `2 × vectors × 6,200 bytes`. A reused segment retains allocation after deletions, so the former 1.6× bound was too close to fresh-segment sizing.
+- **Note recall.** Rescoring the archived pre-rebuild note results with current labels gives recall@3 0.8846. The planner accepted 0.8333 with MRR and recall@6 unchanged. Separate candidate budgets prevent code from taking note slots, while shared FTS statistics can still change note ranks. A scratch split improved recall@3 but regressed recall@6 and nDCG, so the one-table design stays.
 
 ## Execution protocol
 
 - D1 is complete at `c16410f` on `search-quality`. Develop and test in the worktree, use temporary data for tests, and commit one series per milestone. Leave origin reconciliation to the owner.
-- D2 approves the MCP object response. REST keeps its list shape. D3 approves the project list and alias map. Existing aliases migrate under M4b after the frozen-corpus gates and a separate GO. The code rebuild follows the live single-owner cutover. D4 approves testing documents as keyword-only after Phase 3 and keeping them if no eval measure regresses. D5 and Phase 6 remain pending.
+- D2 approves the MCP object response. REST keeps its list shape. D3 approves the project list and alias map. Existing aliases migrate under M4b after the frozen-corpus gates and a separate GO. The code rebuild follows the live single-owner cutover. D4 approves testing documents as keyword-only after Phase 3 and keeping them if no eval measure regresses. D5 closed Phase 6 without a reranker.
 - Preserve the Phase 0 rollback backup and evaluate against a frozen corpus derived from it. Dry-run migrations on the eval corpus and take a fresh dated backup before each live migration. Exclude notes created on or after 2026-12-03 from eval scoring. Hand-label the 25-query gold set from the baseline, keyword-only, and vector-only pools before inspecting new ranking output.
 - Report M0 through M4, M4b, M5a, M5b and M5c–M5g to the planner's T3 thread. Include commits, checklist, acceptance evidence, eval results, tests, live changes and open decisions. End the turn and wait for GO, FIX or HOLD before advancing. Report a blocked gate with evidence.
 - Get the planner's explicit GO for live work. For an approved deployment, fast-forward local `master`, restart affected services, verify live behavior and report deployment evidence. Review the service changelog before service changes, and record operational changes in the machine AGENTS.md and changelog.
@@ -212,7 +224,7 @@ To do
 - [x] Memory card text returns body and why only; project, type, title and status move to their fields.
 - [x] `get_knowledge_context` accepts `discovery://` and `semantic://` refs and returns the full text.
 - [x] MCP `search_knowledge` returns `{confidence, note, results}` (D2). When a project filter matches no stored notes, `note` says so and lists the three closest known project names.
-- [ ] Project aliases: `project_aliases` in config, applied in `_canonical_project_name` on write and on query (implemented); one-time migration of registry, vector metadata and keyword rows for the approved list (D3).
+- [x] Project aliases: `project_aliases` in config, applied in `_canonical_project_name` on write and on query (implemented); one-time migration of registry, vector metadata and keyword rows for the approved list (D3).
 - [x] Rewrite the `search_knowledge` docstring to state what is indexed, what each field means and when to pass `project`.
 - [x] Remove the duplicated header block in `search_memory_cards` output ([mcp_server.py:247](../src/knowledgeforge/interfaces/mcp_server.py)).
 - [x] Update `docs/api-reference.md` and the bootstrap prompt in `docs/`.
@@ -224,7 +236,7 @@ Acceptance criteria
 - Every result has non-empty `ref`, `collection` and `title`, and a `project` whenever the stored note has one.
 - A search with `project="bschat"` (no stored notes) returns `results: []` and a `note` naming the closest projects.
 - After the alias migration, the approved variants resolve to one project name each, and a filtered search returns notes stored under every former variant.
-- A default 6-result response is at most 14,000 characters.
+- A default response is at most 14,000 characters, with up to six notes and two appended code results.
 - Eval numbers are equal to or better than Phase 3.
 
 ---
@@ -240,8 +252,8 @@ Acceptance criteria
   count falls by the approved aliases that actually occur across the
   registry, keyword index and enabled vector collections. Disabled
   document vectors stay outside this check.
-- [ ] Match M4 quality measures on the frozen corpus before requesting GO.
-- [ ] After GO, take fresh backups of the registry, keyword index and
+- [x] Verify the repaired corpus against M4. The planner accepted the changed list after grading the newly reachable fill-map notes.
+- [x] After GO, take fresh backups of the registry, keyword index and
   vector store before applying the live migration.
 
 ## Phase 5: operations and index hygiene
@@ -267,11 +279,11 @@ To do
 - [x] CLI commands that open the engine print a warning when the API is running; document "stop services first" for the maintenance scripts in `scripts/`.
 
 5b. Rebuild the code index
-- [ ] Back up Chroma and the keyword index and export code records during a short offline window. Recreate an empty `codebase` collection and verify the non-code inventories before reopening the API.
-- [ ] Run bounded code reconciliation through the API. The method-complete trial estimates 39,055 chunks, with cached embeddings reused by provider, model and text hash. Live rollout requires review of the corpus gates.
+- [x] Back up Chroma and the keyword index and export code records during a short offline window. Recreate an empty `codebase` collection and verify the non-code inventories before reopening the API.
+- [x] Run bounded code reconciliation through the API. The live rebuild reused embeddings by provider, model and text hash. Test exclusion reduced the initial live build to 20,634 vectors.
 
 5c–5g first item
-- [x] Cache health parity for at least 60 seconds between refreshes. Serve the cached value and keep parity counting off the health request path.
+- [x] Cache health parity on a five-minute cadence. Serve the cached value and keep parity counting off the health request path.
 
 5c. Watcher
 - [x] Match ignore patterns on path components, reusing the project scanner rules.
@@ -291,9 +303,9 @@ To do
 5f. Health
 - [x] `/api/v1/health` reports cached parity and vector self-tests by collection, including every stored project filter. It also reports the last successful ingest and the last hour of search errors.
 - [x] Retry query embeddings once on transport errors and HTTP 5xx. Return a low-confidence keyword-only search with a note when vector search is unavailable, and count those responses in query statistics.
-- [x] Prepare the watchdog post-check and the server-health check. Log degradation on state changes and at most hourly thereafter. Start an inactive API without restarting a running degraded API. There is no operational Telegram channel.
+- [x] Prepare the watchdog post-check and the server-health check. Log degradation on state changes and at most hourly thereafter. Start an inactive API without restarting a running degraded API. Telegram health alerts followed in M5i.
 - [x] Demonstrate one degraded journal line and one external fail line on scratch, then recovery.
-- [ ] Deploy the watchdog post-check and external server-health change after GO.
+- [x] Deploy the watchdog post-check and external server-health change after GO.
 
 5g. Records
 - [x] Add KnowledgeForge service rows to `/home/bsdev/AGENTS.md` and record M5a in `/home/bsdev/reports/agents-changelog.md`. Record later operational changes in the same files at their cutovers.
@@ -303,7 +315,7 @@ Acceptance criteria
 - Seven days of query log contain zero vector errors for any collection.
 - Watcher ingests of `dashboard.json` in 24 hours: 0. Total single-file ingests per day drop by at least 80%.
 - The code index contains no ScraptRunBot chunks and no project named `src`, `scripts`, `components` or similar path fragments.
-- The code vector directory is at most 1.6 × (code vector count × 6.2 KB). Report vector count and bytes per vector before and after the rebuild.
+- The code vector directory is at most 2 × (code vector count × 6.2 KB). Report vector count and bytes per vector before and after the rebuild.
 - A search with `project="fill-map"` returns at least one code result for a query that names a fill-map source symbol.
 - A session started in this repo and a session started elsewhere report the same embedding model and data directory.
 - `/api/v1/health` returns `ok`; breaking parity on purpose turns it `degraded` and triggers one alert.
@@ -312,29 +324,9 @@ Acceptance criteria
 
 ---
 
-## Phase 6: reranker (optional, gated)
+## Phase 6: reranker
 
-Build only if, after Phase 4, gold-set recall@3 is below 0.80 or the query log shows agents rephrasing the same search within a session in more than 20% of sessions.
-
-Design
-- Second stage over the top 30 fused candidates; `reranker_provider: none | llm | cross-encoder` in config, default `none`.
-- First version scores candidates 0 to 3 with the model already configured as `memory_answer_model`, strict JSON output, 2.5 s timeout, fall back to fused order on any failure.
-- Cache by query and candidate-id hash.
-- The reranker score becomes the relevance floor ("drop below 1").
-
-To do
-- [ ] Spike: measure quality and latency of the LLM scorer and of a local cross-encoder on CPU against the gold set.
-- [ ] Implement the chosen provider behind the config flag; log reranker latency and cost in the query log.
-- [ ] Tests: timeout and malformed output fall back to fused order.
-- [ ] Eval and record.
-
-Acceptance criteria
-- Gold-set nDCG@6 improves by at least 10% relative to Phase 3.
-- Added latency at most 1.5 s at p90.
-- With the reranker endpoint unreachable, every search still returns results.
-- Cost per search is recorded and reported by `queries stats`.
-
----
+- [x] Close as deliberately skipped under D5. The final gold recall@3 is above the 0.80 intervention threshold.
 
 ## Out of scope
 
@@ -344,9 +336,7 @@ Acceptance criteria
 
 ## Rollback
 
-- Code: each phase is its own commit series; revert the series and restart the services.
-- Data: restore the Phase 0 backups. Phases 2, 4 and 5b take a fresh dated backup before their one-time migration.
-- The query log is additive and can be deleted without effect on search.
+Follow the [tag-by-tag operations instructions](operations.md#rollback-tags) and the maintenance window rules. Once note writes have resumed, recover code forward and preserve the live note stores.
 
 ## Definition of done
 
@@ -356,14 +346,74 @@ Acceptance criteria
 
 ### Post-rebuild milestones
 
-- **M5h** adds C# and Kotlin after the live rebuild and its first daily
-  reconciliation. Present exact upstream grammar package pins before
-  installation. Add method extraction and test-project exclusions, then
-  estimate the source volume and embedding cost before embedding. Verify
-  planner-selected symbols, the full replay, negatives, size and health.
-- **M5i** adds Telegram health alerts after the live rebuild. Verify the
-  configured bot is `@invidtivmcpauth` through the gateway's loader. The
-  approval-chat destination awaits owner confirmation. Keep warming
-  silent, require two failed checks for unavailable, and repeat persistent
-  alerts at most every six hours. Stub scratch sends and send one live
-  enablement message at installation.
+- [x] M5h deployed at `93412be`, following the ranking correction at `85f538b`. Add vetted upstream C# and Kotlin parsers, exclude test paths, and reconcile through the live API.
+- [x] M5i deployed at `4fe6e5a`. Confirm the gateway's bot, test alerts on scratch and send one live enablement message to the owner chat.
+
+The reranker, Dart, split keyword table, and changes to the external health script's firewall check were deliberately left out.
+
+## Open checks
+
+### First scheduled daily reconciliation
+
+First eligible after **2026-12-05 01:07:34 CET**, on the next timer tick.
+Run after the sweep finishes. Sum the logged `handled`, `written`
+and `removed` counts across its runs and note elapsed time. The
+queue reports chunks written and files removed; it does not expose
+separate added/changed file counts or a provider-call counter.
+
+```bash
+journalctl --user -u knowledgeforge-ingest-queue.service \
+  --since '2026-12-05 00:07:34 UTC' --no-pager -o short-iso
+curl -fsS http://127.0.0.1:8742/api/v1/queue/status | jq .
+```
+
+### 24-hour watcher volume
+
+First runnable **2026-12-04 18:32:45 CET**. Pass if dashboard ingests
+are zero and there are at most 81 indexed-file lines, an 80% reduction
+against the 408-line baseline.
+
+```bash
+journalctl --user -u knowledgeforge-watcher.service \
+  --since '2026-12-03 17:32:45 UTC' --until '2026-12-04 17:32:45 UTC' \
+  --no-pager -o cat |
+awk '/ INFO Indexed / || / INFO .*Indexed / {total++; if (/Remote-Sync\/\.cache\/remotesync\/dashboard\.json:/) dashboard++}
+     END {printf "indexed=%d dashboard=%d baseline=408 reduction=%.1f%%\n", total, dashboard, 100*(408-total)/408}'
+```
+
+### Seven-day vector errors and health
+
+The window restarted when the successful live repair reopened at
+**2026-12-03 16:57:52.412406552 UTC**, recorded in
+`m3-repair-retry-ready-since`. First runnable after
+**2026-12-10 16:57:52.412406552 UTC**. Count every vector-leg error,
+including recovered unfiltered fallbacks. Review journal coverage and
+any degraded or unavailable samples, and confirm current health.
+The watchdog is silent while healthy, so its journal is a record of
+reported failures rather than a continuous health time series.
+
+```bash
+python3 - <<'PY_CHECK'
+import sqlite3
+from pathlib import Path
+
+path = Path.home() / ".local/share/knowledgeforge/query_log.sqlite3"
+start = "2026-12-03T16:57:52.412407+00:00"
+end = "2026-12-10T16:57:52.412407+00:00"
+with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+    print("searches:", db.execute(
+        "SELECT count(*) FROM search_events WHERE ts >= ? AND ts < ?", (start, end)
+    ).fetchone()[0])
+    rows = db.execute("""
+        SELECT s.id, s.ts, json_extract(e.value, '$.collection')
+        FROM search_events s, json_each(s.errors_json) e
+        WHERE s.ts >= ? AND s.ts < ? AND json_extract(e.value, '$.leg') = 'vector'
+        ORDER BY s.id
+    """, (start, end)).fetchall()
+    print("vector leg errors:", len(rows), rows)
+PY_CHECK
+journalctl --user -u knowledgeforge-mcp-watchdog.service \
+  --since '2026-12-03 16:57:52 UTC' --until '2026-12-10 16:57:53 UTC'   --no-pager -o short-iso
+curl -fsS http://127.0.0.1:8742/api/v1/health |
+  jq '{status, collection_parity, vector_self_test}'
+```

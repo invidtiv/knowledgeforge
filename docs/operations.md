@@ -429,3 +429,88 @@ the existing keyword ranking and relevance floor, reports low
 confidence, and explains that vector search was unavailable. The
 original error remains in the query log. `knowledgeforge queries stats`
 reports `keyword_only_responses` for these degraded responses.
+
+## Maintenance and rollback quick reference
+
+Run the offline index commands from `/home/bsdev/knowledgeforge` with
+its service virtualenv and canonical config. Pause the watchdog and
+ingest timers, stop the watcher and API, and stop any MCP process using
+the engine backend. MCP can stay up in API-client mode. Verify with
+`lsof` that Chroma, keyword SQLite and the registry have no holders
+before opening them, including for a dry run.
+
+```bash
+export KNOWLEDGEFORGE_CONFIG=/home/bsdev/knowledgeforge/config.yaml
+kf=/home/bsdev/knowledgeforge/.venv/bin/knowledgeforge
+"$kf" index reconcile --dry-run
+"$kf" index normalize-projects --dry-run
+"$kf" index check-vectors
+"$kf" index repair-vectors --dry-run
+```
+
+`reconcile` repairs missing or orphan keyword rows and
+`normalize-projects` backfills filter metadata when run without
+`--dry-run`. `check-vectors` exits 1 on missing embeddings.
+`repair-vectors --apply` re-embeds the stored documents under their
+existing IDs. Take and verify the appropriate backups before applying
+a repair. Recheck parity, vector inventory and health after maintenance.
+Start the API and wait for its listener before starting the watcher or
+restarting MCP, then resume the timers.
+
+The live MCP watchdog matches the exact service interpreter command
+`/home/bsdev/knowledgeforge/.venv/bin/python -m knowledgeforge.interfaces.mcp_server`.
+It preserves the systemd MCP MainPID, sends TERM to the other matches,
+waits one second, and sends KILL to survivors. For scratch use an
+isolated data directory and launch the MCP main function via `python -c`.
+The explicit `KNOWLEDGEFORGE_MCP_BACKEND=engine` escape hatch opens
+the stores directly. Use it with isolated data or while the API and
+all other owners are stopped, and exit before reopening the API.
+
+For floor recalibration, use the disposable frozen corpus and preserved
+query cache. Replay all negatives after a large index change. If the
+gate fails, use the even-query calibration and read the selected fraction and share from the calibration report. In a
+disposable worktree, set those values in its config before running the
+full replay, including the held-out probes and grade-2 survival. The current gate is mean at most 1, maximum at most 3, and all
+low confidence on the negatives. Review any config change before deploy.
+
+```bash
+export PYTHONPATH="$PWD/src"
+audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
+py=/home/bsdev/knowledgeforge/.venv/bin/python
+"$py" scripts/search_eval/floor_eval.py --calibrate \
+  --cache "$audit/m5h-query-vectors.json" --output "$audit/floor-calibration-review.json"
+jq .selected "$audit/floor-calibration-review.json"
+# Apply the selected settings to the disposable worktree config before the replay.
+"$py" scripts/search_eval/floor_eval.py --default-collections \
+  --cache "$audit/m5h-query-vectors.json" --output "$audit/floor-full-review.json"
+```
+
+### Rollback tags
+
+All tags below use the `pre-search-quality-` prefix. For a code
+rollback, verify a clean checkout, pause the watchdog, reset local
+`master` to the chosen tag and restart the affected services in the
+order above. Pause the ingest timer and quiesce all owners for data
+restores. The backups below are under
+`~/.local/share/knowledgeforge/backups/` unless an absolute path is
+given. A backup restore discards intervening writes. Use the reviewed
+cutover procedure and preserve current note data if writes have
+resumed. The machine changelog has the exact cutover records.
+
+| Tag suffix | Cutover being undone | Additional rollback steps |
+|---|---|---|
+| `m1` | Query log | Restart API, MCP and gateway. The log is additive. |
+| `m2` | Keyword backfill | If restoring the pre-window state, restore keyword SQLite from `20261203-pre-m2-backfill/` with the database closed. |
+| `m3` | Fusion and metadata normalization | Pre-window Chroma and keyword SQLite are in `20261203-pre-m3-normalize/`. |
+| `m4` | MCP payload | Restart API and MCP. No store restore. |
+| `m5a` | API-only ownership | Remove `10-api-backend.conf`, restore the legacy user config from its dated M5a copy and run `daemon-reload` before restarting. |
+| `hotfix-m3` | Filter fallback | Restart API. No store restore. |
+| `repair` | Missing vector repair | Within a failed repair window, restore only Chroma from `20261203-pre-vector-repair-2/`. |
+| `m4b` | Alias migration | Pre-window Chroma, keyword SQLite and registry are in `20261203-pre-alias-migration/`. Restore them together only under the cutover rollback procedure. |
+| `m5cg` | Watcher and health checks | Remove `10-api-health.conf`, restore `/home/bsdev/server-health/health-check.sh.bak-20261203-pre-knowledgeforge-health`, run `daemon-reload` and restart API, MCP and watcher. |
+| `m5bd` | Code rebuild | During the offline window only, restore Chroma and keyword SQLite from `20261203-pre-code-rebuild/`. Once writes resume, keep the note stores live and recover forward. With separate approval, the code-only export in that backup can restore the old code records. |
+| `m5i` | Telegram watchdog alerts | Restore the previous drop-in from the private audit directory's `m5i-previous-10-api-health.conf`, run `daemon-reload` and restart API and watcher. |
+| `m5h` | Ranking correction and language ingest | Restart API, MCP and watcher for ranking rollback. To roll back only the language ingest, remove `.cs` and `.kt` from `code_extensions`, reload API and watcher, and let reconciliation delete those chunks. |
+
+See the [machine changelog](/home/bsdev/reports/agents-changelog.md)
+for backup manifests, rollback evidence and the service timing records.

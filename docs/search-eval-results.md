@@ -1849,3 +1849,54 @@ leading note, cosine and matched terms. The 470-document ceiling
 reduced informative-term coverage and the high confidence rule stayed
 the same. Query-level evidence is under
 `~/.local/share/knowledgeforge-search-eval-20261203/m5h-final-*`.
+
+## Final frozen-corpus comparison
+
+The baseline is the locked, cutoff-pruned M0 revision 3. M5h uses the
+same note cutoff and excludes the same 44 keys. It includes the rebuilt
+code and the expanded 78-query suite. Gold labels evolved through planner
+review, and fixture 68 raised the positive gold cohort from 25 to 26.
+The original 70 queries remain the basis of the on-topic and singleton
+checks. Latency uses cached query embeddings and was measured in separate
+runs.
+
+| Measure | M0 baseline | M5h final |
+|---|---:|---:|
+| On-topic@5, fixed slots | 40/105 (0.381) | 85/105 (0.810) |
+| On-topic among returned top-five slots | 40/105 (0.381) | 85/103 (0.825) |
+| Rare identifier recall@6 | 13/28 | 29/29 |
+| Fact or runbook in unfiltered top three | 19/26 | 0/26 |
+| Gold MRR@6 | 0.273 | 0.962 |
+| Gold recall@3 | 0.267 | 0.808 |
+| Gold recall@6 | 0.347 | 0.942 |
+| Gold nDCG@6 | 0.342 | 0.876 |
+| Note-only gold MRR@6 / recall@3 / recall@6 / nDCG@6 | Not measured separately | 0.962 / 0.833 / 0.968 / 0.902 |
+| Original 70 queries returning fewer than six hits | 1 | 6 |
+| Cached search time p50 / p90 | 0.554 / 1.028 s | 0.878 / 1.584 s |
+| Cached embedding time p50 / p90 | 1.92 / 2.87 µs | 2.52 / 5.12 µs |
+| Discovery keyword / vector rows | 1 / 561 | 560 / 560 |
+| Code vectors | 8,026 after pruning | 31,702 |
+| No-answer probes empty | 10/20 at the later pre-floor checkpoint | 17/20 |
+| No-answer mean / maximum result count | 2.35 / 6 at the pre-floor checkpoint | 0.15 / 1 |
+| No-answer confidence | 20/20 low at the pre-floor checkpoint | 20/20 low |
+| Formatted response chars, median / max | Not measured | 12,075 / 14,000 |
+| Default note ordering equal to explicit notes | Not measured | 98/98 |
+| Grade-2 labels surviving the floor | No floor in baseline | 50/50 |
+| Symbol probes, code-only top three / default present | Not measured | 10/10 / 10/10 |
+
+The 560 final discoveries reflect the final frozen corpus after its
+pruning and reconciliation. The original transcript full-page rate,
+live journal error rate and live latency were recorded separately from
+the frozen comparison. The outstanding live volume and error windows
+are in [Open checks](search-quality-plan.md#open-checks).
+
+The final scratch split-table trial moved the 31,702 code rows to a
+separate FTS table. Note recall@3 rose from 0.8333 to 0.8654. Recall@6
+fell from 0.9679 to 0.9487 and nDCG from 0.9022 to 0.9010, with MRR
+unchanged at 0.9615. The migration criterion was not met.
+
+Evidence is under the private audit directory
+`~/.local/share/knowledgeforge-search-eval-20261203/` in
+`rev3-1.json`, `rev3-2.json`, `m3-floor-before.json`,
+`m5h-final-ranked.json`, `m5h-final-negative.json`,
+`m5h-final-symbols.json` and `m5h-split-keyword-result.json`.
