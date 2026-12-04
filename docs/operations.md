@@ -475,15 +475,24 @@ low confidence on the negatives. Review any config change before deploy.
 
 ```bash
 export PYTHONPATH="$PWD/src"
-audit="$HOME/.local/share/knowledgeforge-search-eval-20261203"
+cache="$HOME/.local/share/knowledgeforge/search-eval-query-vectors.json"
+out="$(mktemp -d)"
 py=/home/bsdev/knowledgeforge/.venv/bin/python
 "$py" scripts/search_eval/floor_eval.py --calibrate \
-  --cache "$audit/m5h-query-vectors.json" --output "$audit/floor-calibration-review.json"
-jq .selected "$audit/floor-calibration-review.json"
+  --cache "$cache" --output "$out/floor-calibration-review.json"
+jq .selected "$out/floor-calibration-review.json"
 # Apply the selected settings to the disposable worktree config before the replay.
 "$py" scripts/search_eval/floor_eval.py --default-collections \
-  --cache "$audit/m5h-query-vectors.json" --output "$audit/floor-full-review.json"
+  --cache "$cache" --output "$out/floor-full-review.json"
 ```
+
+The frozen snapshot and eval corpus from 2026-12-03 were deleted on 2026-12-04 at the
+owner's request (see "Artifacts removed" below). Before running the eval again, capture a
+new snapshot with `scripts/search_eval/corpus.py capture` and `seal` while the services are
+stopped, and point `SNAPSHOT` in that script at it. The query vectors for the 78 fixture
+queries, the 20 no-answer probes and the symbol probes are kept in the cache file above.
+Numbers from a new snapshot are not comparable with the recorded ones, because the notes
+have changed since.
 
 ### Rollback tags
 
@@ -514,3 +523,13 @@ resumed. The machine changelog has the exact cutover records.
 
 See the [machine changelog](/home/bsdev/reports/agents-changelog.md)
 for backup manifests, rollback evidence and the service timing records.
+
+### Artifacts removed
+
+On 2026-12-04, at the owner's request, every `20261203-*` directory under
+`~/.local/share/knowledgeforge/backups/`, the older backups from February and April, the
+frozen eval corpus, the failed-repair copy of the vector store and the private audit
+directory were deleted. The tags above still roll back code. The data restores named in
+the table are no longer possible: after a code rollback the stores stay as they are, and
+recovery is forward (`index reconcile`, `check-vectors`, `repair-vectors`, and the daily
+reconciliation for code). Take a fresh backup before any future migration.
