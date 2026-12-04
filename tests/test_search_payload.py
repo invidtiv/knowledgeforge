@@ -115,6 +115,25 @@ def test_mcp_budget_preserves_highest_ranked_note(engine):
     assert fitted.results[-1].truncated is True
 
 
+def test_mcp_budget_trims_and_drops_code_before_notes(engine):
+    from knowledgeforge.interfaces.mcp_server import _fit_search_payload
+
+    engine.keyword_index.upsert_chunks("facts", ["fact"], ["needle note"], [{}])
+    engine.keyword_index.upsert_chunks("codebase", ["source"], ["needle " + "x" * 800], [{}])
+    payload = engine.search_knowledge("needle")
+    note, code = payload.results
+    note_only = payload.model_copy(update={"results": [note]})
+    note_size = len(note_only.model_dump_json(indent=2))
+    original_note = note.model_dump()
+    partial_budget = len(payload.model_dump_json(indent=2)) - 50
+    fitted = _fit_search_payload(payload.model_copy(deep=True), partial_budget)
+    assert fitted.results[0].model_dump() == original_note
+    assert fitted.results[1].truncated
+    assert len(fitted.results[1].text_preview) < len(code.text_preview)
+    fitted = _fit_search_payload(payload, note_size)
+    assert [hit.model_dump() for hit in fitted.results] == [original_note]
+
+
 def test_synthetic_alias_dry_run_and_migration_keep_stable_ids(tmp_path, monkeypatch):
     cfg = KnowledgeForgeConfig(data_dir=str(tmp_path), documents_enabled=False)
     engine = KnowledgeForgeEngine(cfg)
@@ -355,8 +374,8 @@ def test_mcp_tool_definitions_match_pre_threading_wire_schema():
     ]
     description = next(tool for tool in definitions if tool["name"] == "search_knowledge")
     code_rule = (
-        '    Default searches rank stored notes first and use source code to fill remaining\n'
-        '    slots. Pass collections="codebase" for code only.\n\n'
+        '    Returns up to `max_results` stored notes, followed by up to two source-code matches; '
+        'name `collections` to search code only.\n\n'
     )
     assert code_rule in description["description"]
     description["description"] = description["description"].replace(code_rule, "", 1)
@@ -413,12 +432,12 @@ def test_mcp_dispatch_bounds_calls_and_serializes_embedded_engine(engine, monkey
         assert 1 < max_active <= MCP_API_CONCURRENCY
 
 
-def test_default_puts_all_eligible_notes_first_and_fills_empty_slots(engine):
+def test_default_appends_capped_code_after_notes(engine):
     hits = [{"collection": label, "id": index} for index, label in enumerate(
         ["codebase", "discoveries", "codebase", "codebase", "memory_cards", "codebase", "discoveries"]
     )]
-    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [1, 4, 6, 0]
-    assert [r["id"] for r in engine._select_default_search_hits(hits, 6)] == [1, 4, 6, 0, 2, 3]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 4)] == [1, 4, 6, 0, 2]
+    assert [r["id"] for r in engine._select_default_search_hits(hits, 6)] == [1, 4, 6, 0, 2]
 
 
 def test_search_knowledge_only_caps_implicit_collections(engine, monkeypatch):
@@ -468,6 +487,8 @@ def test_default_notes_get_the_same_candidates_and_order_as_explicit_notes(engin
     default = engine.search("needle", max_results=1, include_conversations=False)
     notes = next(group for group in calls if cfg.discoveries_collection in group)
     explicit = engine.search("needle", max_results=1, collections=list(notes))
-    assert [(hit.collection, hit.chunk_id) for hit in default.results] == [
+    assert [(hit.collection, hit.chunk_id) for hit in default.results if hit.collection != cfg.code_collection] == [
         (hit.collection, hit.chunk_id) for hit in explicit.results
     ] == [(cfg.discoveries_collection, "note")]
+    assert [hit.collection for hit in default.results] == [cfg.discoveries_collection, cfg.code_collection]
+    assert default.total_results == len(default.results) == 2

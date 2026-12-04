@@ -268,6 +268,11 @@ change and recalibrate with `scripts/search_eval/floor_eval.py --calibrate`
 if the no-answer gate fails.
 
 
+Notes and code have independent candidate budgets in default search.
+They share BM25 corpus statistics and the floor's term frequencies.
+Large code-index changes can shift note ranks. Check the eval's
+note-only measures after those changes.
+
 ### Project aliases
 
 Set `project_aliases` to the approved spellings and canonical names. The

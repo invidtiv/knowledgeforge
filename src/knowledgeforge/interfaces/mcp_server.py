@@ -59,19 +59,26 @@ def _mcp_tool(tool):
     return tool
 
 
-def _fit_search_payload(payload: SearchKnowledgeResponse, limit: int = 14_000) -> SearchKnowledgeResponse:
-    """Budget the formatted MCP text, trimming lower-ranked previews first."""
-    if len(payload.model_dump_json(indent=2)) <= limit:
+def _fit_search_payload(
+    payload: SearchKnowledgeResponse, limit: int = 14_000, *, code_collection: str = "codebase",
+) -> SearchKnowledgeResponse:
+    """Budget the formatted MCP text, trimming code before stored notes."""
+    def size():
+        return len(payload.model_dump_json(indent=2))
+
+    if size() <= limit:
         return payload
-    for hit in reversed(payload.results):
-        excess = len(payload.model_dump_json(indent=2)) - limit
-        if excess <= 0:
-            break
-        if hit.text_preview:
-            hit.text_preview = hit.text_preview[:max(0, len(hit.text_preview) - excess)]
-            hit.truncated = True
-    while payload.results and len(payload.model_dump_json(indent=2)) > limit:
-        payload.results.pop()
+    for trim_code in (True, False):
+        group = [hit for hit in reversed(payload.results)
+                 if (hit.collection == code_collection) == trim_code]
+        for hit in group:
+            while hit.text_preview and (excess := size() - limit) > 0:
+                hit.text_preview = hit.text_preview[:max(0, len(hit.text_preview) - excess)]
+                hit.truncated = True
+        for hit in group:
+            if size() <= limit:
+                return payload
+            payload.results.remove(hit)
     return payload
 
 
@@ -90,8 +97,7 @@ def search_knowledge(
     project overviews, and source code from configured projects. Documents
     are currently excluded.
 
-    Default searches rank stored notes first and use source code to fill remaining
-    slots. Pass collections="codebase" for code only.
+    Returns up to `max_results` stored notes, followed by up to two source-code matches; name `collections` to search code only.
 
     Pass project when you know which system the question concerns. An
     unknown project returns an empty result list with nearby project names.
@@ -133,7 +139,9 @@ def search_knowledge(
         language=language or None,
         surface=_surface,
     )
-    return _fit_search_payload(payload) if max_results <= 6 else payload
+    return _fit_search_payload(payload, code_collection=getattr(
+        getattr(engine, "config", None), "code_collection", "codebase",
+    ))
 
 
 @_mcp_tool

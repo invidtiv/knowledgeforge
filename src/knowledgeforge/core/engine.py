@@ -744,7 +744,8 @@ class KnowledgeForgeEngine:
             logger.info("Hybrid search completed: query='%s...', results=%s, time=%.2fms",
                         sanitize_text(query)[:50], len(results), search_time)
             return SearchResponse(
-                query=query, results=results, total_results=len(eligible),
+                query=query, results=results,
+                total_results=len(results) if default_collections else len(eligible),
                 search_time_ms=round(search_time, 2),
                 confidence="low" if vector_unavailable else self._search_confidence(
                     results, parameters.informative_weights, parameters.query_idf,
@@ -754,12 +755,9 @@ class KnowledgeForgeEngine:
 
     def _select_default_search_hits(self, eligible: list[dict], limit: int) -> list[dict]:
         code_collection = self.config.code_collection
-        notes = [hit for hit in eligible if hit["collection"] != code_collection][:limit]
-        remaining = limit - len(notes)
-        if not remaining:
-            return notes
+        notes = [hit for hit in eligible if hit["collection"] != code_collection]
         code = [hit for hit in eligible if hit["collection"] == code_collection]
-        return notes + code[:remaining]
+        return notes[:limit] + code[:self.config.search_max_code_results]
 
     def _rankable_hits(self, hits: list[dict]) -> list[dict]:
         active = []

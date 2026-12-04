@@ -121,7 +121,7 @@ class KnowledgeForgeConfig(BaseSettings):
     search_high_cosine: float = Field(default=0.65, ge=-1, le=1)
     search_high_term_coverage: float = Field(default=0.6, ge=0, le=1)
     search_max_chunks_per_file: int = Field(default=2, ge=1)
-    search_default_code_limit: int = Field(default=2, ge=0)
+    search_max_code_results: int = Field(default=2, ge=0)
     documents_enabled: bool = True
 
     # Chunking

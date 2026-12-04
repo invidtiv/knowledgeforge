@@ -110,6 +110,9 @@ def assert_default_notes(engine, response, collections, **search_args):
 
 
 def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False, default_collections=False):
+    from knowledgeforge.core.models import SearchKnowledgeResponse
+    from knowledgeforge.interfaces.mcp_server import _fit_search_payload
+
     cfg = engine.config
     collections = engine._filter_enabled_collections([
         cfg.facts_collection, cfg.runbooks_collection, cfg.project_overviews_collection,
@@ -240,6 +243,14 @@ def evaluate(engine, queries, cache, pools, excluded, *, rebuilt_code=False, def
         ranked_keys.clear()
         eligible_keys.clear()
         if default_collections:
+            formatted = SearchKnowledgeResponse(
+                confidence=response.confidence, note=response.note,
+                results=[engine._format_search_snippet(hit) for hit in response.results],
+            )
+            fitted = _fit_search_payload(formatted, code_collection=cfg.code_collection)
+            row["response_chars"] = len(fitted.model_dump_json(indent=2))
+            if row["response_chars"] > 14_000:
+                raise AssertionError(f"Query {index} exceeds the MCP response budget")
             row["note_keys"] = assert_default_notes(
                 engine, response, collections, query=query, project=filter_project,
                 max_results=20 if pools else 6,
@@ -276,6 +287,9 @@ def summarize(rows, gold):
         search_seconds_p50_p90=[median(elapsed), percentile90(elapsed)],
         embedding_seconds_p50_p90=[median(embedding), percentile90(embedding)],
     )
+    sizes = [row["response_chars"] for row in rows if "response_chars" in row]
+    if sizes:
+        metrics["response_chars_median_max"] = [median(sizes), max(sizes)]
     if gold:
         hits = defaultdict(list)
         indexed = {row["index"]: row for row in rows}
