@@ -24,16 +24,26 @@ remote workstations.
 - If the MCP server is unavailable, report the connection failure. Do not
   claim that a query or write succeeded.
 
-## Retrieval order
+## Retrieval
 
-1. Search semantic memory for the project/topic.
-2. Prefer active facts, runbooks, project overviews, and memory cards.
-3. Fall back to documents, codebase, discoveries, and conversations only when
-   the semantic layer does not answer the question.
-4. Verify high-impact or drift-prone claims against current code/config.
+1. Call `search_knowledge(query, project)` at the start of a task. Put the
+   specific things in the query: function and file names, error text, host
+   names. Pass `project` when you know which system the question is about.
+2. Read `confidence` and `note` first. `low` with no results means nothing
+   relevant is stored: rephrase once, then move on. It is not a failed search.
+3. Results are stored notes first (memory cards, discoveries, facts,
+   runbooks), then up to two source-code matches. `similarity` and
+   `matched_terms` are the evidence; `score` only orders the results.
+4. `truncated: true` means the note is longer than shown. Open it with
+   `get_knowledge_context(file_path=<the result's ref>)`.
+5. For code only, pass `collections="codebase"`. For past sessions, use
+   `search_conversations`.
+6. Verify high-impact or drift-prone claims against current code/config.
 
 ## Write rules
 
+- Store findings with `store_discovery(content, context, project, category,
+  severity)`: one finding per note, readable on its own.
 - Store only durable, reusable knowledge.
 - Keep entries atomic and attach the correct project.
 - Never store credentials, private keys, tokens, full environment files, raw

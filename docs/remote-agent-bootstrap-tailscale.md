@@ -46,16 +46,14 @@ That endpoint is for local processes on the host and should not be used by remot
    - Prefer semantic memory first.
    - Use source docs/code to verify high-impact decisions.
 
-2. **Prefer high-trust active memory**
-   Retrieval order should be:
-   1. `facts`
-   2. `runbooks`
-   3. `project_overviews`
-   4. `documents`
-   5. `codebase`
-   6. `discoveries`
-   7. `conversations`
-   8. archived/superseded only when explicitly needed
+2. **Search with `search_knowledge` and read its verdict**
+   - `search_knowledge(query, project)` returns `confidence`, `note` and `results`:
+     stored notes first (memory cards, discoveries, facts, runbooks), then up to two
+     source-code matches. You no longer choose a collection order yourself.
+   - `low` confidence with no results means nothing relevant is stored.
+   - Open a truncated note with `get_knowledge_context(file_path=<the result's ref>)`.
+   - Use `collections="codebase"` for code only and `search_conversations` for past
+     sessions. The full agent block is in [agent-usage.md](agent-usage.md).
 
 3. **Do not over-trust raw material**
    - conversations are useful, but noisy
