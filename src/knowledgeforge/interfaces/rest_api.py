@@ -572,6 +572,27 @@ def create_memory_card(request: MemoryCardRequest):
     return engine.store_memory_card(card)
 
 
+class MemoryCardImportRequest(BaseModel):
+    """Extraction JSON from a session report, as `memory import-json` reads it."""
+    extraction: dict
+    source_path: str = ""
+    include_summary_card: bool = True
+
+
+@app.post("/api/v1/memory-cards/import", response_model=list[MemoryCard],
+          dependencies=[Depends(_serialize_write)])
+def import_memory_cards(request: MemoryCardImportRequest):
+    """Import the memory cards of one extraction payload."""
+    from knowledgeforge.ingestion.memory_extraction import memory_cards_from_extraction
+
+    cards = memory_cards_from_extraction(
+        request.extraction,
+        source_path=request.source_path,
+        include_summary_card=request.include_summary_card,
+    )
+    return get_engine().import_memory_cards(cards)
+
+
 @app.get("/api/v1/memory-cards", response_model=list[MemoryCard])
 def list_memory_cards(
     project: Optional[str] = Query(None, description="Filter by project"),

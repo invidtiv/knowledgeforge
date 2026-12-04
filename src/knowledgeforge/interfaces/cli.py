@@ -78,6 +78,19 @@ def _warn_if_api_listening(config: KnowledgeForgeConfig) -> None:
     )
 
 
+def _api_request(config: KnowledgeForgeConfig, method: str, path: str, **kwargs):
+    """Call the running API, the only process that should open the stores."""
+    import httpx
+
+    host = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(config.rest_host, config.rest_host)
+    response = httpx.request(
+        method, f"http://{host}:{config.rest_port}/api/v1/{path}",
+        timeout=300, trust_env=False, **kwargs,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def _get_engine():
     """Lazy engine initialization."""
     from knowledgeforge.core.engine import KnowledgeForgeEngine
@@ -1079,23 +1092,33 @@ def memory_import_json(
         parse_extraction_json,
     )
 
-    engine = _get_engine()
     raw = Path(path).read_text(encoding="utf-8")
     payload = parse_extraction_json(raw)
-    cards = memory_cards_from_extraction(
-        payload,
-        source_path=source_path,
-        include_summary_card=not no_summary_card,
-    )
-    stored = engine.import_memory_cards(cards)
+    config = KnowledgeForgeConfig.load_config()
+    if _api_listening(config):
+        stored = _api_request(config, "POST", "memory-cards/import", json={
+            "extraction": payload,
+            "source_path": source_path,
+            "include_summary_card": not no_summary_card,
+        })
+    else:
+        cards = memory_cards_from_extraction(
+            payload,
+            source_path=source_path,
+            include_summary_card=not no_summary_card,
+        )
+        stored = _get_engine().import_memory_cards(cards)
     console.print(f"[green]Imported {len(stored)} memory cards[/green]")
 
 
 @memory_app.command("audit")
 def memory_audit():
     """Show structured memory card counts by status/type/project."""
-    engine = _get_engine()
-    audit = engine.get_memory_audit()
+    config = KnowledgeForgeConfig.load_config()
+    if _api_listening(config):
+        audit = _api_request(config, "GET", "memory-cards/audit")
+    else:
+        audit = _get_engine().get_memory_audit()
     console.print(Panel(
         f"Total cards: {audit['total_cards']}\n"
         f"Current truth cards: {audit['current_truth_cards']}\n"
