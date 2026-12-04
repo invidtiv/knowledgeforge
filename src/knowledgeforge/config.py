@@ -172,13 +172,14 @@ class KnowledgeForgeConfig(BaseSettings):
     obsidian_extensions: list[str] = Field(default_factory=lambda: [".md"])
     code_extensions: list[str] = Field(default_factory=lambda: [
         ".py", ".js", ".ts", ".jsx", ".tsx", ".rs", ".go",
-        ".c", ".cpp", ".h", ".hpp", ".sh", ".bash",
+        ".c", ".cpp", ".h", ".hpp", ".sh", ".bash", ".cs", ".kt",
         ".yaml", ".yml", ".toml", ".json", ".sql"
     ])
     code_test_patterns: list[str] = Field(default_factory=lambda: [
         "tests", "test", "__tests__", "test_*.py", "test-*.py", "*_test.py", "conftest.py", "test_*.js", "test_*.ts",
         "*.test.js", "*.test.jsx", "*.test.ts", "*.test.tsx",
         "*.spec.js", "*.spec.jsx", "*.spec.ts", "*.spec.tsx", "*_test.go",
+        "*.Tests", "src/androidTest",
     ])
     ignore_patterns: list[str] = Field(default_factory=lambda: [
         "node_modules", ".git", "__pycache__", ".obsidian", ".claude", ".agents",

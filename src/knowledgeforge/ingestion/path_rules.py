@@ -27,7 +27,12 @@ def should_ignore_project_path(path: Path, root: Path, patterns: list[str]) -> b
 
 def is_excluded_code_test(path: Path, root: Path, patterns: list[str]) -> bool:
     directories = path.relative_to(root).parts[:-1]
-    return any(pattern in directories or fnmatchcase(path.name, pattern) for pattern in patterns)
+    return any(
+        fnmatchcase(path.name, pattern)
+        or any(fnmatchcase(directory, pattern) for directory in directories)
+        or ("/" in pattern and f"/{pattern}/" in f"/{'/'.join(directories)}/")
+        for pattern in patterns
+    )
 
 
 def is_tracked_project_file(path: Path, root: Path) -> bool:
